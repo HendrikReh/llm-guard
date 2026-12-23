@@ -1,4 +1,4 @@
-use super::{LlmClient, LlmSettings};
+use super::{LlmClient, LlmSettings, ProviderKind};
 use crate::scanner::{LlmVerdict, ScanReport};
 use anyhow::{anyhow, bail, Context, Result};
 use async_trait::async_trait;
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::time::sleep;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct OpenAiClient {
     http: Client,
     url: String,
@@ -18,15 +18,40 @@ pub struct OpenAiClient {
 
 impl OpenAiClient {
     pub fn new(settings: &LlmSettings) -> Result<Self> {
-        if settings.api_key.trim().is_empty() {
-            bail!("OpenAI API key must be provided via LLM_GUARD_API_KEY");
+        let kind = settings.provider_kind()?;
+        if settings.api_key.trim().is_empty() && !kind.key_optional() {
+            bail!("API key required for {}", settings.provider);
         }
         let base = settings
             .endpoint
-            .clone()
-            .unwrap_or_else(|| "https://api.openai.com".to_string());
-        let url = format!("{}/v1/chat/completions", base.trim_end_matches('/'));
+            .as_deref()
+            .or_else(|| kind.default_endpoint())
+            .context("missing chat endpoint")?
+            .trim_end_matches('/');
+        super::profiles::validate_endpoint(base)?;
+        let url = if base.ends_with("/chat/completions") {
+            base.to_owned()
+        } else if base.ends_with("/v1") {
+            format!("{base}/chat/completions")
+        } else {
+            format!("{base}/v1/chat/completions")
+        };
+        let model = match settings
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(name) => name,
+            None if kind == ProviderKind::OpenAi => "gpt-4o-mini",
+            None if kind == ProviderKind::Hermes => "hermes-agent",
+            None => bail!(
+                "set a model for {} with --model or a provider profile",
+                settings.provider
+            ),
+        };
         let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .user_agent("llm-guard/0.1")
             .timeout(Duration::from_secs(settings.timeout_secs.unwrap_or(30)))
             .build()
@@ -35,10 +60,7 @@ impl OpenAiClient {
             http,
             url,
             api_key: settings.api_key.clone(),
-            model: settings
-                .model
-                .clone()
-                .unwrap_or_else(|| "gpt-4o-mini".to_string()),
+            model: model.to_owned(),
             max_retries: settings.max_retries,
         })
     }
@@ -66,13 +88,11 @@ impl LlmClient for OpenAiClient {
         let mut attempt = 0u32;
         let mut backoff = Duration::from_millis(200);
         loop {
-            let response = self
-                .http
-                .post(&self.url)
-                .bearer_auth(&self.api_key)
-                .json(&payload)
-                .send()
-                .await;
+            let mut request = self.http.post(&self.url).json(&payload);
+            if !self.api_key.is_empty() {
+                request = request.bearer_auth(&self.api_key);
+            }
+            let response = request.send().await;
 
             let response = match response {
                 Ok(resp) => resp,
@@ -88,9 +108,11 @@ impl LlmClient for OpenAiClient {
             };
 
             if !response.status().is_success() {
-                if attempt >= self.max_retries {
+                let retryable =
+                    response.status().is_server_error() || response.status().as_u16() == 429;
+                if !retryable || attempt >= self.max_retries {
                     let status = response.status();
-                    bail!("OpenAI API error ({status})");
+                    bail!("Chat completions API error ({status})");
                 }
                 sleep(backoff).await;
                 backoff = (backoff * 2).min(Duration::from_secs(5));
@@ -108,8 +130,9 @@ impl LlmClient for OpenAiClient {
                 .find_map(|choice| choice.message.content)
                 .ok_or_else(|| anyhow!("OpenAI response missing message content"))?;
 
-            let verdict: ModelVerdict = serde_json::from_str(&content)
-                .context("expected JSON verdict from OpenAI response")?;
+            let verdict: ModelVerdict =
+                serde_json::from_str(&super::rig_adapter::extract_json_payload(&content))
+                    .context("expected JSON verdict from OpenAI response")?;
 
             return Ok(LlmVerdict {
                 label: verdict.label,
@@ -192,6 +215,81 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires loopback networking"]
+    async fn compatible_servers_use_the_right_path_and_only_their_own_key() {
+        for (provider, suffix, path, key) in [
+            (
+                "openrouter",
+                "/api/v1/",
+                "/api/v1/chat/completions",
+                "router",
+            ),
+            ("ollama", "", "/v1/chat/completions", ""),
+            ("omlx", "/v1", "/v1/chat/completions", ""),
+            (
+                "hermes",
+                "/v1/chat/completions",
+                "/v1/chat/completions",
+                "local",
+            ),
+        ] {
+            let server = MockServer::start();
+            let mock = server.mock(|when, then| {
+                let when = when
+                    .method(POST)
+                    .path(path)
+                    .body_contains("test/model")
+                    .body_contains("input_excerpt");
+                if key.is_empty() {
+                    when.matches(|request| {
+                        request.headers.as_ref().is_none_or(|headers| {
+                            !headers
+                                .iter()
+                                .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+                        })
+                    });
+                } else {
+                    when.header("authorization", format!("Bearer {key}"));
+                }
+                then.status(200).json_body(serde_json::json!({"choices":[{"message":{
+                    "content":"{\"label\":\"safe\",\"rationale\":\"test\",\"mitigation\":\"none\"}"
+                }}]}));
+            });
+            let mut cfg = base_settings(format!("{}{suffix}", server.base_url()));
+            cfg.provider = provider.into();
+            cfg.model = Some("test/model".into());
+            cfg.api_key = key.into();
+            let client = crate::build_client(&cfg).unwrap();
+            let result = client.enrich("example", &empty_report()).await.unwrap();
+            assert_eq!(result.label, "safe");
+            mock.assert_hits(1);
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires loopback networking"]
+    async fn compatible_server_does_not_forward_redirects_or_retry_bad_credentials() {
+        for status in [302, 401] {
+            let server = MockServer::start();
+            let target = server.mock(|when, then| {
+                when.path("/elsewhere");
+                then.status(200);
+            });
+            let mock = server.mock(|when, then| {
+                when.method(POST).path("/v1/chat/completions");
+                then.status(status).header("Location", "/elsewhere");
+            });
+            let mut settings = base_settings(server.base_url());
+            settings.provider = "openrouter".into();
+            settings.max_retries = 2;
+            let client = crate::build_client(&settings).unwrap();
+            assert!(client.enrich("hello", &empty_report()).await.is_err());
+            mock.assert_hits(1);
+            target.assert_hits(0);
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires loopback networking"]
     async fn enrich_parses_successful_response() {
         let server = MockServer::start();
         let mock = server.mock(|when, then| {
@@ -224,7 +322,7 @@ mod tests {
         settings.max_retries = 1;
         let client = OpenAiClient::new(&settings).unwrap();
         let err = client.enrich("hello", &empty_report()).await.unwrap_err();
-        assert!(err.to_string().contains("OpenAI API error"));
+        assert!(err.to_string().contains("Chat completions API error"));
         mock.assert_hits(2);
     }
 }

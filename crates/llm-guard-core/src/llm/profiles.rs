@@ -1,0 +1,292 @@
+use super::{LlmSettings, ProviderKind};
+use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet},
+    env, fs,
+    io::Write,
+    path::Path,
+};
+
+/// A profile may have its own name, e.g. two different local Ollama models.
+#[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderProfile {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_key_env: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deployment: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_retries: Option<u32>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderProfiles {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_provider: Option<String>,
+    pub providers: Vec<ProviderProfile>,
+}
+
+pub(super) fn validate_endpoint(value: &str) -> Result<()> {
+    let url = reqwest::Url::parse(value).context("invalid provider URL")?;
+    ensure!(
+        matches!(url.scheme(), "http" | "https")
+            && url.host().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "use an HTTP(S) base URL without credentials, query or fragment"
+    );
+    Ok(())
+}
+
+impl ProviderProfile {
+    pub fn provider_name(&self) -> &str {
+        self.provider.as_deref().unwrap_or(&self.name)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.name.trim().is_empty()
+                && self.name.trim() == self.name
+                && !self.name.contains(char::is_control),
+            "provide a profile name without leading or trailing whitespace"
+        );
+        let kind = ProviderKind::from_provider(self.provider_name())?;
+        ensure!(kind != ProviderKind::Rig, "choose a specific provider");
+        ensure!(
+            self.timeout_secs != Some(0),
+            "timeout_secs must be positive"
+        );
+        ensure!(
+            self.api_key.is_none() || self.api_key_env.is_none(),
+            "choose either api_key_env or api_key"
+        );
+        if let Some(key) = &self.api_key_env {
+            ensure!(
+                !key.is_empty() && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'),
+                "invalid key variable name"
+            );
+        }
+        if let Some(endpoint) = &self.endpoint {
+            validate_endpoint(endpoint)?;
+        }
+        Ok(())
+    }
+
+    /// The desktop form always uses the settings it shows. Only a named secret
+    /// variable is read, never an ambient endpoint or a different provider's key.
+    pub fn settings(&self) -> Result<LlmSettings> {
+        self.resolve(HashMap::new())
+    }
+
+    /// CLI compatibility: allow LLM_GUARD_* overrides without mutating process state.
+    pub fn cli_settings(&self) -> Result<LlmSettings> {
+        self.resolve(
+            env::vars()
+                .filter(|(k, _)| k.starts_with("LLM_GUARD_"))
+                .collect(),
+        )
+    }
+
+    fn resolve(&self, mut values: HashMap<String, String>) -> Result<LlmSettings> {
+        self.validate()?;
+        values.insert("LLM_GUARD_PROVIDER".into(), self.provider_name().into());
+        let kind = ProviderKind::from_provider(self.provider_name())?;
+        if let Some(key) = &self.api_key_env {
+            let secret = env::var(key)
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .with_context(|| format!("set {key} for profile {}", self.name))?;
+            values.insert("LLM_GUARD_API_KEY".into(), secret);
+        } else if let Some(key) = &self.api_key {
+            values.insert("LLM_GUARD_API_KEY".into(), key.clone());
+        } else if kind.key_optional() {
+            values.remove("LLM_GUARD_API_KEY");
+        }
+        for (field, value) in [
+            ("ENDPOINT", self.endpoint.clone()),
+            ("MODEL", self.model.clone()),
+            ("PROJECT", self.project.clone()),
+            ("WORKSPACE", self.workspace.clone()),
+            ("DEPLOYMENT", self.deployment.clone()),
+            ("API_VERSION", self.api_version.clone()),
+            ("TIMEOUT_SECS", self.timeout_secs.map(|n| n.to_string())),
+            ("MAX_RETRIES", self.max_retries.map(|n| n.to_string())),
+        ] {
+            if let Some(value) = value {
+                let key = format!("LLM_GUARD_{field}");
+                if values.get(&key).is_none_or(|v| v.trim().is_empty()) {
+                    values.insert(key, value);
+                }
+            }
+        }
+        // An agent gateway may cause side effects. Do not replay a request by default.
+        if kind == ProviderKind::Hermes {
+            values
+                .entry("LLM_GUARD_MAX_RETRIES".into())
+                .or_insert_with(|| "0".into());
+        }
+        LlmSettings::from_map(values)
+    }
+}
+
+impl ProviderProfiles {
+    pub fn load(path: &Path) -> Result<Self> {
+        let contents = match fs::read_to_string(path) {
+            Ok(data) => data,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e).context("could not read provider configuration"),
+        };
+        if contents.trim().is_empty() {
+            return Ok(Self::default());
+        }
+        // Keep the original bare-list YAML format readable.
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum File {
+            Named(ProviderProfiles),
+            List(Vec<ProviderProfile>),
+        }
+        let profiles = match serde_yaml::from_str::<File>(&contents).map_err(|_| {
+            anyhow::anyhow!("invalid provider YAML, check the field names and types")
+        })? {
+            File::Named(profiles) => profiles,
+            File::List(providers) => Self {
+                providers,
+                default_provider: None,
+            },
+        };
+        profiles.validate()?;
+        Ok(profiles)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        let mut names = HashSet::new();
+        for profile in &self.providers {
+            profile.validate()?;
+            ensure!(
+                names.insert(profile.name.to_ascii_lowercase()),
+                "duplicate provider profile {}",
+                profile.name
+            );
+        }
+        if let Some(name) = &self.default_provider {
+            ensure!(
+                self.get(name).is_some(),
+                "default provider profile is missing"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn get(&self, name: &str) -> Option<&ProviderProfile> {
+        self.providers
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
+    }
+
+    pub fn profile(&self, name: &str) -> ProviderProfile {
+        self.get(name).cloned().unwrap_or_else(|| ProviderProfile {
+            name: name.to_owned(),
+            ..Default::default()
+        })
+    }
+
+    /// Replace the file atomically with a private temporary file on the same filesystem.
+    pub fn save(&self, path: &Path, original: &Self) -> Result<()> {
+        self.validate()?;
+        if path.is_symlink() {
+            bail!("choose the actual config file instead of a symlink");
+        }
+        if &Self::load(path)? != original {
+            bail!("configuration changed on disk, reload it before saving");
+        }
+        let folder = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        fs::create_dir_all(folder)?;
+        let mut out = tempfile::NamedTempFile::new_in(folder)?;
+        out.write_all(serde_yaml::to_string(self)?.as_bytes())?;
+        out.as_file().sync_all()?;
+        out.persist(path)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_yaml_and_named_profiles_round_trip_without_process_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profiles.yaml");
+        fs::write(&path,"- name: azure\n  deployment: security-deployment\n  endpoint: https://example.com\n  timeout_secs: 60\n  max_retries: 4\n  api_key: test-key\n  project: project\n  workspace: workspace\n  api_version: 2024-02-01\n").unwrap();
+        let original = ProviderProfiles::load(&path).unwrap();
+        let settings = original.get("Azure").unwrap().settings().unwrap();
+        assert_eq!(settings.deployment.as_deref(), Some("security-deployment"));
+        assert_eq!(settings.timeout_secs, Some(60));
+        assert_eq!(settings.max_retries, 4);
+        assert_eq!(settings.project.as_deref(), Some("project"));
+        assert_eq!(settings.workspace.as_deref(), Some("workspace"));
+        assert_eq!(settings.api_version.as_deref(), Some("2024-02-01"));
+        let mut updated = original.clone();
+        let p = ProviderProfile {
+            name: "desk".into(),
+            provider: Some("ollama".into()),
+            model: Some("local".into()),
+            ..Default::default()
+        };
+        updated.providers.push(p);
+        updated.default_provider = Some("desk".into());
+        updated.save(&path, &original).unwrap();
+        assert!(ProviderProfiles::load(&path).unwrap() == updated);
+        assert!(original.save(&path, &original).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        }
+    }
+
+    #[test]
+    fn profiles_do_not_reuse_another_providers_credentials() {
+        let vars = HashMap::from([("LLM_GUARD_API_KEY".into(), "unrelated".into())]);
+        for name in ["ollama", "omlx", "oLMX", "hermes"] {
+            let mut profile = ProviderProfile {
+                name: name.into(),
+                ..Default::default()
+            };
+            assert!(profile.resolve(vars.clone()).unwrap().api_key.is_empty());
+            profile.api_key_env = Some("LLM_GUARD_NONEXISTENT_TEST_SETTING_746".into());
+            assert!(profile.resolve(vars.clone()).is_err());
+        }
+        let profile = ProviderProfile {
+            name: "openrouter".into(),
+            api_key: Some("dedicated".into()),
+            ..Default::default()
+        };
+        assert_eq!(profile.resolve(vars).unwrap().api_key, "dedicated");
+    }
+}

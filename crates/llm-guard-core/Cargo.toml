@@ -21,9 +21,10 @@ reqwest.workspace = true
 tokio.workspace = true
 rig-core = "0.22.0"
 json5.workspace = true
+serde_yaml.workspace = true
+tempfile = "3"
 
 [dev-dependencies]
-tempfile = "3"
 futures = "0.3"
 httpmock = "0.7"
 proptest = { version = "1", default-features = false, features = ["std"] }

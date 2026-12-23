@@ -13,7 +13,7 @@ use serde_json::json;
 use std::env;
 
 const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
-const DEFAULT_ANTHROPIC_MODEL: &str = "claude-3-5-sonnet-latest";
+const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-4-5";
 const MAX_OUTPUT_TOKENS: u64 = 200;
 const TEMPERATURE: f64 = 0.1;
 const SYSTEM_PROMPT: &str = "You are an application security assistant. Analyze prompt-injection scan results and respond with strict JSON: {\"label\": \"safe|suspicious|malicious\", \"rationale\": \"...\", \"mitigation\": \"...\"}. The mitigation should advise remediation steps.";
@@ -41,7 +41,7 @@ impl RigLlmClient {
                 bail!("Gemini provider should use standalone client, not rig adapter")
             }
             ProviderKind::Azure => Ok(Box::new(Self::new_azure(settings)?)),
-            ProviderKind::Noop | ProviderKind::Rig => {
+            _ => {
                 bail!("rig adapter does not support provider `{kind:?}` yet")
             }
         }
@@ -430,7 +430,7 @@ fn verdict_from_choice(
     parse_verdict_json(&json_payload, provider_label, model_id)
 }
 
-fn extract_json_payload(raw: &str) -> String {
+pub(super) fn extract_json_payload(raw: &str) -> String {
     let trimmed = raw.trim();
     if let Some(stripped) = strip_code_fence(trimmed) {
         return stripped;
