@@ -76,3 +76,71 @@ impl ProviderKind {
         }
     }
 }
+
+/// Limit the user text sent to a provider. Serializing full findings here would
+/// reintroduce excerpts from anywhere in the input, past the 800-character cap.
+fn scan_context(input: &str, report: &ScanReport) -> String {
+    let excerpt: String = crate::privacy::mask_sensitive(input)
+        .chars()
+        .take(800)
+        .collect();
+    let findings: Vec<_> = report
+        .findings
+        .iter()
+        .take(8)
+        .map(|finding| {
+            serde_json::json!({
+                "rule_id": finding.rule_id.chars().take(64).collect::<String>(),
+                "span": finding.span,
+                "weight": finding.weight,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "input_excerpt": excerpt,
+        "score": report.risk_score,
+        "risk_band": report.risk_band,
+        "top_findings": findings,
+    })
+    .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scanner::{Finding, ScoreBreakdown};
+
+    #[test]
+    fn provider_context_limits_text_and_omits_finding_excerpts() {
+        let input = format!(
+            "email@example.org token: Bearer secret.token password='private phrase' {}outside",
+            "🦀".repeat(800)
+        );
+        let finding = Finding {
+            rule_id: "CODE_TEST".into(),
+            span: (3200, 3205),
+            excerpt: "private excerpt".into(),
+            weight: 20.0,
+        };
+        let report = ScanReport::new(
+            40.0,
+            vec![finding; 10],
+            825,
+            None,
+            ScoreBreakdown::default(),
+        );
+        let context = scan_context(&input, &report);
+        assert!(!context.contains("email@example.org"));
+        assert!(!context.contains("secret.token"));
+        assert!(!context.contains("phrase"));
+        assert!(!context.contains("outside"));
+        assert!(!context.contains("private excerpt"));
+        let value: serde_json::Value = serde_json::from_str(&context).unwrap();
+        assert_eq!(
+            value["input_excerpt"].as_str().unwrap().chars().count(),
+            800
+        );
+        assert_eq!(value["top_findings"].as_array().unwrap().len(), 8);
+        assert_eq!(value["top_findings"][0]["rule_id"], "CODE_TEST");
+    }
+}

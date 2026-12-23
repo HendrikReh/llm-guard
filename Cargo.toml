@@ -1,8 +1,16 @@
 [workspace]
 members = [
-    "crates/llm-guard-cli", "crates/llm-guard-core",
+    "crates/llm-guard-cli",
+    "crates/llm-guard-core",
+    "crates/llm-guard-web",
 ]
 resolver = "2"
+
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = true
+strip = "debuginfo"
 
 [workspace.package]
 edition = "2021"
@@ -21,10 +29,8 @@ aho-corasick = "1"
 regex = "1"
 clap = { version = "4", features = ["derive"] }
 once_cell = "1"
-colored = "2"
 thiserror = "1"
 config = "0.13"
-humantime = "2"
 tokio = { version = "1", features = ["rt", "macros", "io-util", "io-std", "fs", "signal", "time"] }
 async-trait = "0.1"
 reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"] }

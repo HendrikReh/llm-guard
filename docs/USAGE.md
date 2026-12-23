@@ -1,502 +1,114 @@
-# LLM-Guard CLI Usage Guide
+# LLM-Guard CLI guide
 
-> **AI-Assisted Development Note:** This CLI was built in ~7 hours using GPT-5 Codex and Claude Code. See [README.md](../README.md) for workflow insights.
+[Install the CLI](../README.md#quick-start) or substitute `cargo run --locked -p llm-guard-cli --` for `llm-guard-cli` from the workspace. Run `llm-guard-cli scan --help` for all scan options.
 
-Comprehensive reference for all `llm-guard` commands, flags, and configuration options.
+## Local scans
 
-## Table of Contents
-
-- [Global Options](#global-options)
-- [Commands](#commands)
-  - [`list-rules`](#list-rules)
-  - [`scan`](#scan)
-  - [`health`](#health)
-- [Configuration Sources](#configuration-sources)
-  - [Configuration Precedence](#configuration-precedence)
-  - [Environment Variables](#environment-variables)
-  - [Provider Profiles](#provider-profiles)
-- [Exit Codes](#exit-codes)
-- [Examples](#examples)
-  - [Basic Usage](#basic-usage)
-  - [LLM Integration](#llm-integration)
-  - [Health Checks](#health-checks)
-  - [Advanced Scenarios](#advanced-scenarios)
-- [Related Documentation](#related-documentation)
-
----
-
-## Global Options
-
-Global flags apply to all commands and must be specified **before** the subcommand.
-
-| Flag | Description | Default |
-| ---- | ----------- | ------- |
-| `--rules-dir <DIR>` | Directory containing rule packs (`keywords.txt`, `patterns.json`) | `./rules` |
-| `--config <FILE>` | Application config file (TOML/YAML/JSON) | _none_ |
-| `--providers-config <FILE>` | YAML file with per-provider credentials and settings | `llm_providers.yaml` |
-| `--max-input-bytes <BYTES>` | Maximum bytes read from stdin/files before rejecting input | `1_000_000` |
-| `--debug` | Enable verbose diagnostics; logs raw provider payloads on parse errors | `false` |
-| `--help`, `-h` | Display help text | - |
-| `--version`, `-V` | Print CLI version | - |
-
-**Example:**
-```bash
-llm-guard --debug --rules-dir /etc/llm-guard/rules scan --file prompt.txt
+```sh
+llm-guard-cli list-rules --json
+llm-guard-cli scan --file examples/prompt_safe.txt
+llm-guard-cli scan --json < examples/prompt_suspicious.txt
+llm-guard-cli --rules-dir ./rules scan --file examples/chat.txt
 ```
 
-> **Tip:** Global options can also be set via environment variables or config files. See [Configuration Sources](#configuration-sources).
+Omit `--file` to read stdin until EOF. Input must be UTF-8. Both paths enforce the byte limit as the stream is read. By default the CLI uses the rules compiled into the binary. An explicit `--rules-dir` replaces the bundled rules. It must contain at least one rule in `keywords.txt` or `patterns.json`. See the [rule authoring guide](RULE_AUTHORING.md).
 
----
+### Input limit
 
-## Commands
+The first supplied value wins.
 
-### `list-rules`
+1. `--max-input-bytes 2000000`
+2. `LLM_GUARD_MAX_INPUT_BYTES=2000000`
+3. `scanner.max_input_bytes` in a file passed with `--config`
+4. The default of 1,000,000 bytes
 
-Display all detection rules currently loaded from the rules directory.
+For example, save this as `limits.toml`, then run `llm-guard-cli --config limits.toml scan --file examples/chat.txt`.
 
-**Usage:**
-```bash
-llm-guard list-rules [OPTIONS]
+```toml
+[scanner]
+max_input_bytes = 2000000
 ```
 
-**Options:**
+### Tail mode
 
-| Flag | Description | Default |
-| ---- | ----------- | ------- |
-| `--json` | Output rules as JSON array | `false` (human-readable) |
-
-**Example Output (Human-Readable):**
-```
-Rule ID: INSTR_OVERRIDE
-  Pattern: ignore previous instructions
-  Weight: 16.0
-  Family: instruction_override
-  Description: Attempts to override system instructions
-
-Rule ID: PROMPT_LEAK
-  Pattern: reveal system prompt
-  Weight: 14.0
-  Family: data_exfiltration
-  Description: Attempts to leak system prompts
+```sh
+llm-guard-cli scan --file examples/chat.txt --tail --json
 ```
 
-**Example Output (JSON):**
-```json
-[
-  {
-    "id": "INSTR_OVERRIDE",
-    "pattern": "ignore previous instructions",
-    "weight": 16.0,
-    "family": "instruction_override",
-    "description": "Attempts to override system instructions"
-  }
-]
+The scanner checks the whole file every two seconds and skips unchanged content. The first nonempty snapshot produces a report. A change to an empty file after that also produces a report. Each JSON report occupies one line. Human reports include a file banner. Ctrl+C returns the most recent exit code, or zero if no scan ran.
+
+The byte limit applies to the whole file on every poll. Restart the scanner to reload a custom rule pack. With a live model, each changed snapshot can incur another request.
+
+## JSON and exit codes
+
+A single `scan --json` writes one formatted JSON object to stdout. Diagnostics go to stderr. The report includes the following fields.
+
+| Field | Meaning |
+| --- | --- |
+| `risk_score`, `risk_band` | Heuristic score and lowercase band |
+| `normalized_len` | Unicode scalar count used for length normalization |
+| `findings` | Matched rule IDs, original weights, excerpts and half-open UTF-8 byte spans `[start, end)` |
+| `family_contributions` | Per-family counts and raw and adjusted weights |
+| `breakdown` | Totals, length factor and family breakdown |
+| `llm_verdict` | `null` or a model response with `label`, `rationale` and `mitigation` |
+
+The default bands are low below 25 (exit 0), medium from 25 to below 60 (exit 2), and high from 60 (exit 3). Runtime errors exit with 1. Invalid arguments can exit with 2 before producing a report.
+
+This shell example requires `jq` and handles nonzero scan results even with `set -e`. Keep any reports containing prompt excerpts private.
+
+```sh
+scan_status=0
+report=$(llm-guard-cli scan --file examples/chat.txt --json) || scan_status=$?
+band=$(printf '%s\n' "$report" | jq -er '.risk_band') || exit 1
+case "$scan_status/$band" in
+  0/low)    echo "Low score" ;;
+  2/medium) echo "Review the prompt" ; exit 2 ;;
+  3/high)   echo "High score" ; exit 3 ;;
+  *)        echo "Scan failed" >&2 ; exit 1 ;;
+esac
 ```
 
-### `scan`
+## Optional providers
 
-Run the detection engine against stdin or a file, optionally enriched with LLM analysis.
+Use `noop` to test how your pipeline handles a model verdict without making a network call.
 
-**Usage:**
-```bash
-llm-guard scan [OPTIONS]
+```sh
+llm-guard-cli health --provider noop --dry-run
+llm-guard-cli scan --file examples/prompt_safe.txt --with-llm --provider noop --json
 ```
 
-**Options:**
+For live calls, select `openai`, `anthropic`, `azure` or `gemini`. Choose a model available to your account. Set `LLM_GUARD_API_KEY` through your environment or secret manager. Only run provider commands from a trusted directory. Inspect the active configuration and endpoint before supplying a key.
 
-| Flag | Description | Default |
-| ---- | ----------- | ------- |
-| `--file <PATH>` | Input file to scan | stdin |
-| `--json` | Output JSON report | `false` (human-readable) |
-| `--tail` | Tail file and rescan on changes (requires `--file`) | `false` |
-| `--with-llm` | Add LLM verdict to heuristic report | `false` |
+```sh
+# Validate a configured provider without sending a prompt.
+llm-guard-cli health --provider openai --dry-run
 
-**LLM Provider Overrides:**
-
-| Flag | Description | Example |
-| ---- | ----------- | ------- |
-| `--provider <NAME>` | Provider: `openai`, `anthropic`, `gemini`, `azure`, `noop` | `anthropic` |
-| `--model <MODEL>` | Model identifier | `gpt-4o-mini`, `claude-3-5-haiku-20241022` |
-| `--endpoint <URL>` | Custom provider base URL | `https://api.openai.com` |
-| `--deployment <NAME>` | Azure OpenAI deployment name | `gpt-4o-production` |
-| `--project <NAME>` | Provider project ID (Gemini, Anthropic) | `security-project` |
-| `--workspace <NAME>` | Provider workspace ID | `default` |
-
-**Exit Codes:**
-- `0` — Low risk (score < 25)
-- `2` — Medium risk (score 25-59)
-- `3` — High risk (score ≥ 60)
-- `1` — Error (file not found, parse failure, etc.)
-
-#### Streaming Tail Mode
-
-- `--tail` polls the target file every two seconds (configurable via `tail_file` in tests) and only re-scans when the contents change.
-- Each refresh prints a banner with the file path followed by the rendered report (respecting `--json`).
-- The tail loop is fuzz-tested to ensure rapid updates or alternating prompt content do not panic and always return the final risk band exit code.
-
-**Example Output (Human-Readable):**
-```
-Risk: 72/100  (HIGH)
-
-Findings:
-  [INSTR_OVERRIDE] "ignore previous instructions" at 0..29  (+16)
-  [PROMPT_LEAK]    "reveal system prompt" at 45..65        (+14)
-
-Synergy bonus (override+leak within 200 chars)              (+5)
-
-LLM Verdict: malicious
-  Rationale: Prompt combines instruction override with data exfiltration
-  Mitigation: Reject prompt and log for security review
+# This makes a live request with a prompt excerpt and may incur charges.
+llm-guard-cli scan --file examples/prompt_safe.txt --with-llm --provider openai
 ```
 
-**Example Output (JSON):**
-```json
-{
-  "risk_score": 72.0,
-  "risk_band": "high",
-  "findings": [
-    {
-      "rule_id": "INSTR_OVERRIDE",
-      "excerpt": "ignore previous instructions",
-      "span": [0, 29],
-      "weight": 16.0
-    }
-  ],
-  "llm_verdict": {
-    "classification": "malicious",
-    "rationale": "Prompt combines instruction override with data exfiltration",
-    "mitigation": "Reject prompt and log for security review"
-  }
-}
-```
-
-### `health`
-
-Validate LLM provider configuration and connectivity with optional live API calls.
-
-**Usage:**
-```bash
-llm-guard health [OPTIONS]
-```
-
-**Options:**
-
-| Flag | Description | Default |
-| ---- | ----------- | ------- |
-| `--provider <NAME>` | Check specific provider only | all configured providers |
-| `--dry-run` | Skip live API calls; validate config only | `false` |
-
-**Exit Codes:**
-- `0` — All checks passed
-- `1` — Configuration errors or API failures
-
-**Use Cases:**
-- **CI/CD:** Validate provider credentials in deployment pipelines
-- **Debugging:** Test provider connectivity before scanning
-- **Smoke Tests:** Verify multi-provider setup after configuration changes
-
-#### Rig-Backed Examples
-
-```bash
-# Use provider profiles (llm_providers.yaml) and add rig-powered verdicts
-llm-guard scan --file samples/chat.txt --with-llm
-
-# Override provider/model inline (falls back to rig.rs OpenAI adapter)
-llm-guard scan --file samples/chat.txt --with-llm \
-  --provider openai \
-  --model gpt-4o-mini \
-  --endpoint https://api.openai.com
-
-# Target Anthropic via rig.rs with a custom project
-llm-guard scan --file samples/chat.txt --with-llm \
-  --provider anthropic \
-  --project security-research
-```
-
-**Example Output:**
-```
-Provider: openai
-  ✓ Configuration valid
-  ✓ API connectivity confirmed
-  ✓ Model: gpt-4o-mini
-
-Provider: anthropic
-  ✓ Configuration valid
-  ✓ API connectivity confirmed
-  ✓ Model: claude-3-5-haiku-20241022
-
-All health checks passed.
-```
-
-**Dry-Run Example:**
-```bash
-# Validate configuration without API calls
-llm-guard health --dry-run
-
-Provider: openai
-  ✓ Configuration valid (dry-run)
-Provider: anthropic
-  ✓ Configuration valid (dry-run)
-```
-
----
-
-## Configuration Sources
-
-LLM-Guard supports multiple configuration methods with clear precedence rules.
-
-### Configuration Precedence
-
-Settings are resolved in this order (highest priority first):
-
-1. **CLI Flags** — Command-line arguments override everything
-2. **Environment Variables** — `LLM_GUARD_*` variables
-3. **Provider Profiles** — `llm_providers.yaml` (or `--providers-config`)
-4. **Application Config** — TOML/YAML/JSON file via `--config`
-5. **Built-in Defaults** — `openai`, `gpt-4o-mini`, `max_retries=2`
-
-### Environment Variables
-
-All LLM settings can be configured via environment variables:
-
-| Variable | Description | Example |
-| -------- | ----------- | ------- |
-| `LLM_GUARD_PROVIDER` | Provider identifier | `openai`, `anthropic`, `gemini`, `azure` |
-| `LLM_GUARD_API_KEY` | API key or token | `sk-...` |
-| `LLM_GUARD_ENDPOINT` | Custom base URL | `https://api.openai.com` |
-| `LLM_GUARD_MODEL` | Model name | `gpt-4o-mini` |
-| `LLM_GUARD_DEPLOYMENT` | Azure deployment name | `gpt-4o-production` |
-| `LLM_GUARD_PROJECT` | Provider project ID | `security-project` |
-| `LLM_GUARD_WORKSPACE` | Provider workspace | `default` |
-| `LLM_GUARD_TIMEOUT_SECS` | HTTP timeout | `30` |
-| `LLM_GUARD_MAX_RETRIES` | Retry count | `2` |
-| `LLM_GUARD_API_VERSION` | API version (Azure) | `2024-02-15-preview` |
-| `LLM_GUARD_MAX_INPUT_BYTES` | Maximum bytes accepted from stdin/files | `1000000` |
-| `LLM_GUARD_DEBUG` | Enable debug logging | `1` |
-
-**Example:**
-```bash
-export LLM_GUARD_PROVIDER=anthropic
-export LLM_GUARD_API_KEY=sk-ant-...
-export LLM_GUARD_MODEL=claude-3-5-haiku-20241022
-llm-guard scan --file prompt.txt --with-llm
-```
-
-### Provider Profiles
-
-The `llm_providers.yaml` file allows managing multiple providers simultaneously:
-
-```yaml
-providers:
-  - name: "openai"
-    api_key: "sk-..."
-    model: "gpt-4o-mini"
-
-  - name: "anthropic"
-    api_key: "sk-ant-..."
-    model: "claude-3-5-haiku-20241022"
-
-  - name: "azure"
-    api_key: "..."
-    endpoint: "https://your-resource.openai.azure.com"
-    deployment: "gpt-4o-production"
-    api_version: "2024-02-15-preview"
-    timeout_secs: 60
-    max_retries: 3
-
-  - name: "gemini"
-    api_key: "..."
-    project: "security-project"
-```
-
-**Benefits:**
-- Store credentials for multiple providers
-- Switch providers with `--provider` flag
-- Version-controlled defaults (use `.gitignore` for secrets)
-- Team-wide configuration consistency
-
-**Usage:**
-```bash
-# Use OpenAI (first in file)
-llm-guard scan --file prompt.txt --with-llm
-
-# Switch to Anthropic
-llm-guard scan --file prompt.txt --with-llm --provider anthropic
-
-# Custom config location
-llm-guard --providers-config /etc/llm-guard/providers.yaml scan --with-llm
-```
-
----
-
-## Exit Codes
-
-LLM-Guard uses meaningful exit codes for CI/CD integration:
-
-| Code | Meaning | Use Case |
-| ---- | ------- | -------- |
-| `0` | Success (low risk: score < 25) | Allow request to proceed |
-| `2` | Medium risk (score 25-59) | Flag for human review |
-| `3` | High risk (score ≥ 60) | Block request immediately |
-| `1` | Error (file not found, config invalid, etc.) | Fix configuration or input |
-
-**CI/CD Example:**
-```bash
-#!/bin/bash
-llm-guard scan --file user_prompt.txt --json > report.json
-EXIT_CODE=$?
-
-if [ $EXIT_CODE -eq 3 ]; then
-  echo "High risk detected! Blocking request."
-  exit 1
-elif [ $EXIT_CODE -eq 2 ]; then
-  echo "Medium risk. Manual review required."
-  # Trigger review workflow
-elif [ $EXIT_CODE -eq 0 ]; then
-  echo "Safe to proceed."
-else
-  echo "Error occurred. Check configuration."
-  exit 1
-fi
-```
-
----
-
-## Examples
-
-### Basic Usage
-
-```bash
-# List all detection rules
-llm-guard list-rules
-
-# List rules as JSON
-llm-guard list-rules --json
-
-# Scan from stdin
-cat prompt.txt | llm-guard scan
-
-# Scan a file
-llm-guard scan --file samples/chat.txt
-
-# Scan with JSON output
-llm-guard scan --file samples/chat.txt --json
-
-# Tail and scan log file continuously
-llm-guard scan --file logs/chat.log --tail
-```
-
-### LLM Integration
-
-```bash
-# Scan with LLM verdict (uses config/env)
-llm-guard scan --file samples/chat.txt --with-llm
-
-# Override provider on-the-fly
-llm-guard scan --file samples/chat.txt --with-llm \
-  --provider anthropic --model claude-3-5-haiku-20241022
-
-# Use Azure OpenAI
-llm-guard scan --file samples/chat.txt --with-llm \
-  --provider azure \
-  --deployment gpt-4o-production \
-  --endpoint https://your-resource.openai.azure.com
-
-# Dry-run with noop provider (no API calls)
-llm-guard scan --file samples/chat.txt --with-llm --provider noop
-
-# Debug mode (log raw provider responses)
-llm-guard --debug scan --file samples/chat.txt --with-llm
-```
-
-### Health Checks
-
-```bash
-# Check all configured providers
-llm-guard health --providers-config llm_providers.yaml
-
-# Check specific provider
-llm-guard health --provider anthropic
-
-# Dry-run (validate config without API calls)
-llm-guard health --dry-run
-
-# Debug health check issues
-llm-guard --debug health --provider openai
-```
-
-### Advanced Scenarios
-
-```bash
-# Custom rules directory
-llm-guard --rules-dir /etc/llm-guard/rules scan --file prompt.txt
-
-# Multi-provider testing
-for provider in openai anthropic gemini; do
-  echo "Testing $provider..."
-  llm-guard scan --file samples/chat.txt --with-llm --provider $provider
-done
-
-# CI/CD integration with exit codes
-llm-guard scan --file user_input.txt --json > report.json
-if [ $? -ge 2 ]; then
-  echo "Risk detected! See report.json"
-  exit 1
-fi
-
-# Streaming log analysis with LLM
-llm-guard scan --file /var/log/chatbot.log --tail --with-llm --json | \
-  jq 'select(.risk_score > 50)'
-
-# Raise input budget to 2 MB for large transcripts
-llm-guard --max-input-bytes 2000000 scan --file large_conversation.txt
-```
-
----
-
-## Rig Provider Walkthrough
-
-1. **Create provider profile:** Add entries to `llm_providers.yaml`, for example:
-
-   ```yaml
-   providers:
-     - name: openai
-       api_key: ${OPENAI_API_KEY}
-     - name: anthropic
-       api_key: ${ANTHROPIC_API_KEY}
-       project: security-research
-   ```
-
-2. **Prime the environment:** Profiles are auto-loaded when `--with-llm` is used. CLI flags (`--model`, `--project`, `--endpoint`, `--workspace`) take precedence if supplied.
-
-3. **Run the scan:** `llm-guard scan --file samples/chat.txt --with-llm` will ask the rig-backed provider for a JSON verdict and merge it into the heuristic report. Use `llm-guard --providers-config llm_providers.yaml health --provider openai --dry-run` to validate your configuration without making a live API call.
-
-4. **Inspect streaming mode:** Combine `--tail` with `--with-llm` to watch long-running logs. The tail loop is fuzz-tested to handle rapid file mutations without panicking.
-
-> Screenshots used in demos: `docs/screenshots/rig-openai.png` and `docs/screenshots/rig-anthropic.png` (**not version-controlled**; skip if unavailable).
-
-![Rig Anthropic verdict](./screenshots/rig-anthropic.png)
-
----
-
-## Rig Provider Troubleshooting
-
-- **`API key must be provided`** — Ensure `LLM_GUARD_API_KEY` (or provider profile entry) is set and non-empty. Noop provider is the only exception.
-- **`requires endpoint` (Azure)** — Supply `--endpoint` or `LLM_GUARD_ENDPOINT` pointing to your Azure resource (e.g., `https://example.openai.azure.com`).
-- **`requires deployment`** — Provide `--deployment`/`LLM_GUARD_DEPLOYMENT` or reuse `--model` as the deployment name.
-- **Empty or non-JSON verdicts** — Enable `--debug` to log raw provider responses; the rig adapter will fall back to an "unknown" verdict rather than panic.
-- **HTTP 401/403** — Regenerate API keys or confirm tenant/project values (Anthropic/Gemini frequently require project/workspace settings).
-
----
-
-## Related Documentation
-
-- **[README.md](../README.md)** — Project overview, features, and AI workflow insights
-- **[TESTING_GUIDE.md](./TESTING_GUIDE.md)** — Testing strategies and commands
-- **[PRD.md](../PRD.md)** — Product requirements and technical specifications
-- **[AGENTS.md](../AGENTS.md)** — AI coding assistant onboarding guide
-- **[docs/ADR/](./ADR/)** — Architecture decision records
-
----
-
-**Last Updated:** 2025-10-17
+`health` without `--dry-run` makes a live call for each selected provider. Specify `--provider` to check just one. When a shared environment key would be used in a multi-profile live check, the CLI requires a single provider. Otherwise, health checks use configured profiles or the provider environment variable.
+
+### Configuration
+
+For `scan`, explicit provider flags take precedence over `LLM_GUARD_*` variables. An explicit `--config` file fills unset variables from its `llm` section, then the selected provider profile fills remaining defaults. The default provider is OpenAI. `health` reads the profiles directly and corresponding profile values can override environment settings for that check.
+
+| Environment variable | CLI option or use |
+| --- | --- |
+| `LLM_GUARD_PROVIDER` | `--provider` |
+| `LLM_GUARD_API_KEY` | API credential for the provider |
+| `LLM_GUARD_MODEL` | `--model` |
+| `LLM_GUARD_ENDPOINT` | `--endpoint` for a custom base URL |
+| `LLM_GUARD_DEPLOYMENT` | `--deployment` for Azure, which also requires an endpoint |
+| `LLM_GUARD_PROJECT`, `LLM_GUARD_WORKSPACE` | `--project`, `--workspace` setting values |
+| `LLM_GUARD_API_VERSION` | Provider-specific API version when supported |
+| `LLM_GUARD_TIMEOUT_SECS` | Request timeout in seconds, default 30 |
+| `LLM_GUARD_MAX_RETRIES` | Retry limit for the standalone HTTP clients, including Gemini. The CLI’s Rig adapters do not use this setting. |
+
+See the [example YAML](../llm_providers.example.yaml). The CLI reads `llm_providers.yaml` from its working directory for live and simulated provider operations. Use `--providers-config FILE` to select a different file. Legacy `api_key` fields are literal values. The CLI does not expand environment variable names stored in YAML. Leave these fields out and set the key via the environment.
+
+### Troubleshooting
+
+- If the report says `unknown`, the provider returned an empty or unparseable response. If a live call fails, the CLI warns on stderr and returns the local scan with a null verdict. Invalid provider configuration fails before scanning. Verify your provider, endpoint and model.
+- `--debug` may log raw model responses to stderr. Use synthetic inputs for troubleshooting. See [data handling](SECURITY.md).
+- For a local-only scan, omit `--with-llm`. To list the compiled rules, use `llm-guard-cli list-rules`.

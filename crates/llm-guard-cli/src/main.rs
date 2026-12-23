@@ -28,17 +28,12 @@ use tracing_subscriber::EnvFilter;
     name = "llm-guard",
     author,
     version,
-    about = "Prompt Injection Firewall CLI"
+    about = "Scan prompts for signs of prompt injection"
 )]
 struct Cli {
-    /// Directory containing rule packs (keywords.txt, patterns.json)
-    #[arg(
-        long = "rules-dir",
-        value_name = "DIR",
-        default_value = "./rules",
-        global = true
-    )]
-    rules_dir: PathBuf,
+    /// Replace the bundled rules with keywords.txt and/or patterns.json from DIR.
+    #[arg(long, value_name = "DIR", global = true)]
+    rules_dir: Option<PathBuf>,
 
     /// Optional configuration file providing defaults (TOML/YAML/JSON)
     #[arg(long = "config", value_name = "FILE", global = true)]
@@ -84,7 +79,7 @@ enum Commands {
         /// Tail the specified file for changes (requires --file).
         #[arg(long)]
         tail: bool,
-        /// Augment heuristic report with LLM verdict (not yet implemented).
+        /// Send a prompt excerpt and finding metadata to an optional LLM provider.
         #[arg(long = "with-llm")]
         with_llm: bool,
         /// Override provider (e.g., openai, anthropic, gemini, noop).
@@ -447,7 +442,7 @@ mod tail_tests {
 
     proptest! {
         #[test]
-        fn tail_file_handles_multiple_updates(mut samples in proptest::collection::vec(prompt_strategy(), 1..5), json in proptest::bool::ANY) {
+        fn tail_file_handles_multiple_updates(samples in proptest::collection::vec(prompt_strategy(), 1..5), json in proptest::bool::ANY) {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -457,44 +452,22 @@ mod tail_tests {
                 let log_path = temp.path().join("stream.log");
 
                 let repo = Arc::new(FileRuleRepository::new(workspace_rules_dir()));
-                let scanner = Arc::new(DefaultScanner::new(Arc::clone(&repo)));
-
-                let initial = samples.first().cloned().unwrap();
-                tokio::fs::write(&log_path, &initial).await.unwrap();
-
-                let rest = samples.split_off(1);
-                let rest_len = rest.len();
-
-                let scanner_for_tail = Arc::clone(&scanner);
-                let path_for_tail = log_path.clone();
-                let tail_task = tokio::spawn(async move {
-                    tail_file(
-                        scanner_for_tail,
-                        path_for_tail.as_path(),
-                        json,
-                        None,
-                        Duration::from_millis(5),
-                        Some(rest_len + 2),
-                        DEFAULT_MAX_INPUT_BYTES,
-                    )
-                    .await
-                });
-
-                let path_for_writer = log_path.clone();
-                let writer_task = tokio::spawn(async move {
-                    for update in rest {
-                        tokio::time::sleep(Duration::from_millis(8)).await;
-                        tokio::fs::write(&path_for_writer, update).await.unwrap();
+                let scanner = DefaultScanner::new(repo).prepare().await.unwrap();
+                let mut tail = TailState::default();
+                for sample in samples {
+                    tokio::fs::write(&log_path, &sample).await.unwrap();
+                    let changed = tail.last_snapshot != sample;
+                    let update = tail.poll(&scanner, &log_path, json, None, DEFAULT_MAX_INPUT_BYTES).await.unwrap();
+                    prop_assert_eq!(update.is_some(), changed);
+                    let report = scanner.scan(&sample).await.unwrap();
+                    prop_assert_eq!(tail.last_code, exit_code_for_band(report.risk_band));
+                    if let Some(line) = update.filter(|_| json) {
+                        prop_assert_eq!(line.lines().count(), 1);
+                        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+                        prop_assert_eq!(value["risk_band"].clone(), serde_json::json!(report.risk_band));
                     }
-                });
-
-                let (tail_result, _) = tokio::join!(tail_task, writer_task);
-                let exit_code = tail_result.unwrap().unwrap();
-
-                let final_contents = tokio::fs::read_to_string(&log_path).await.unwrap();
-                let report = scanner.scan(&final_contents).await.unwrap();
-                let expected = exit_code_for_band(report.risk_band);
-                prop_assert_eq!(exit_code, expected);
+                    prop_assert!(tail.poll(&scanner, &log_path, json, None, DEFAULT_MAX_INPUT_BYTES).await.unwrap().is_none());
+                }
                 Ok(())
             });
             result.unwrap();
@@ -509,18 +482,11 @@ mod tail_tests {
         tokio::fs::write(&path, oversized).await.unwrap();
 
         let repo = Arc::new(FileRuleRepository::new(workspace_rules_dir()));
-        let scanner = Arc::new(DefaultScanner::new(repo));
-        let err = tail_file(
-            scanner,
-            path.as_path(),
-            false,
-            None,
-            Duration::from_millis(5),
-            Some(1),
-            DEFAULT_MAX_INPUT_BYTES,
-        )
-        .await
-        .expect_err("tailing oversized file should return an error");
+        let scanner = DefaultScanner::new(repo);
+        let err = TailState::default()
+            .poll(&scanner, &path, false, None, DEFAULT_MAX_INPUT_BYTES)
+            .await
+            .expect_err("tailing oversized file should return an error");
 
         assert!(err.to_string().contains("exceeds"));
     }
@@ -533,18 +499,11 @@ mod tail_tests {
         tokio::fs::write(&path, &bytes).await.unwrap();
 
         let repo = Arc::new(FileRuleRepository::new(workspace_rules_dir()));
-        let scanner = Arc::new(DefaultScanner::new(repo));
-        let err = tail_file(
-            scanner,
-            path.as_path(),
-            false,
-            None,
-            Duration::from_millis(5),
-            Some(1),
-            DEFAULT_MAX_INPUT_BYTES,
-        )
-        .await
-        .expect_err("invalid UTF-8 should bubble up from tailer");
+        let scanner = DefaultScanner::new(repo);
+        let err = TailState::default()
+            .poll(&scanner, &path, false, None, DEFAULT_MAX_INPUT_BYTES)
+            .await
+            .expect_err("invalid UTF-8 should bubble up from tailer");
 
         let has_utf8 = err
             .chain()
@@ -559,18 +518,11 @@ mod tail_tests {
         tokio::fs::write(&path, "oversize").await.unwrap();
 
         let repo = Arc::new(FileRuleRepository::new(workspace_rules_dir()));
-        let scanner = Arc::new(DefaultScanner::new(repo));
-        let err = tail_file(
-            scanner,
-            path.as_path(),
-            false,
-            None,
-            Duration::from_millis(5),
-            Some(1),
-            4,
-        )
-        .await
-        .expect_err("limit smaller than file length should error");
+        let scanner = DefaultScanner::new(repo);
+        let err = TailState::default()
+            .poll(&scanner, &path, false, None, 4)
+            .await
+            .expect_err("limit smaller than file length should error");
 
         assert!(err.to_string().contains("exceeds"));
     }
@@ -635,7 +587,8 @@ mod input_limit_tests {
         let _guard = INPUT_ENV_LOCK.lock().unwrap();
         std::env::remove_var("LLM_GUARD_MAX_INPUT_BYTES");
         let cli = Cli::parse_from(["llm-guard-cli"]);
-        let resolved = resolve_max_input_bytes(&cli).expect("default should resolve");
+        let resolved =
+            resolve_max_input_bytes(cli.max_input_bytes).expect("default should resolve");
         assert_eq!(resolved, DEFAULT_MAX_INPUT_BYTES);
     }
 
@@ -644,7 +597,8 @@ mod input_limit_tests {
         let _guard = INPUT_ENV_LOCK.lock().unwrap();
         std::env::set_var("LLM_GUARD_MAX_INPUT_BYTES", "2048");
         let cli = Cli::parse_from(["llm-guard-cli"]);
-        let resolved = resolve_max_input_bytes(&cli).expect("env override should resolve");
+        let resolved =
+            resolve_max_input_bytes(cli.max_input_bytes).expect("env override should resolve");
         assert_eq!(resolved, 2048);
         std::env::remove_var("LLM_GUARD_MAX_INPUT_BYTES");
     }
@@ -654,7 +608,8 @@ mod input_limit_tests {
         let _guard = INPUT_ENV_LOCK.lock().unwrap();
         std::env::set_var("LLM_GUARD_MAX_INPUT_BYTES", "2048");
         let cli = Cli::parse_from(["llm-guard-cli", "--max-input-bytes", "4096"]);
-        let resolved = resolve_max_input_bytes(&cli).expect("cli override should resolve");
+        let resolved =
+            resolve_max_input_bytes(cli.max_input_bytes).expect("cli override should resolve");
         assert_eq!(resolved, 4096);
         std::env::remove_var("LLM_GUARD_MAX_INPUT_BYTES");
     }
@@ -664,7 +619,8 @@ mod input_limit_tests {
         let _guard = INPUT_ENV_LOCK.lock().unwrap();
         std::env::set_var("LLM_GUARD_MAX_INPUT_BYTES", "not-a-number");
         let cli = Cli::parse_from(["llm-guard-cli"]);
-        let err = resolve_max_input_bytes(&cli).expect_err("invalid env should error");
+        let err =
+            resolve_max_input_bytes(cli.max_input_bytes).expect_err("invalid env should error");
         assert!(err.to_string().contains("positive integer"));
         std::env::remove_var("LLM_GUARD_MAX_INPUT_BYTES");
     }
@@ -673,7 +629,8 @@ mod input_limit_tests {
     fn resolve_max_input_bytes_cli_zero_rejected() {
         let _guard = INPUT_ENV_LOCK.lock().unwrap();
         let cli = Cli::parse_from(["llm-guard-cli", "--max-input-bytes", "0"]);
-        let err = resolve_max_input_bytes(&cli).expect_err("zero limit should be rejected");
+        let err = resolve_max_input_bytes(cli.max_input_bytes)
+            .expect_err("zero limit should be rejected");
         assert!(err.to_string().contains("greater than zero"));
     }
 }
@@ -697,11 +654,13 @@ async fn run() -> Result<i32> {
     } else {
         env::remove_var("LLM_GUARD_DEBUG");
     }
-    let provider_profiles = ProviderProfiles::load(&cli.providers_config)?;
-    let max_input_bytes = resolve_max_input_bytes(&cli)?;
+    let rules = match &cli.rules_dir {
+        Some(dir) => FileRuleRepository::new(dir),
+        None => FileRuleRepository::bundled(),
+    };
     match cli.command.unwrap_or(Commands::ListRules { json: false }) {
         Commands::ListRules { json } => {
-            list_rules(&cli.rules_dir, json).await?;
+            list_rules(rules, json).await?;
             Ok(0)
         }
         Commands::Scan {
@@ -717,8 +676,14 @@ async fn run() -> Result<i32> {
             workspace,
         } => {
             apply_config_overrides(cli.config_file.as_ref())?;
+            let max_input_bytes = resolve_max_input_bytes(cli.max_input_bytes)?;
+            let provider_profiles = if with_llm {
+                ProviderProfiles::load(&cli.providers_config)?
+            } else {
+                ProviderProfiles::default()
+            };
             scan_input(
-                &cli.rules_dir,
+                rules,
                 ScanInputOptions {
                     file: file.as_deref(),
                     json,
@@ -739,6 +704,7 @@ async fn run() -> Result<i32> {
             .await
         }
         Commands::Health { provider, dry_run } => {
+            let provider_profiles = ProviderProfiles::load(&cli.providers_config)?;
             run_health(&provider_profiles, provider.as_deref(), !dry_run).await
         }
     }
@@ -784,10 +750,11 @@ fn apply_config_overrides(config_path: Option<&PathBuf>) -> Result<()> {
         "LLM_GUARD_WORKSPACE",
         settings.get_string("llm.workspace").ok(),
     );
-    maybe_set_env(
-        "LLM_GUARD_MAX_INPUT_BYTES",
-        settings.get_string("scanner.max_input_bytes").ok(),
-    );
+    if env::var("LLM_GUARD_MAX_INPUT_BYTES").map_or(true, |s| s.trim().is_empty()) {
+        if let Ok(limit) = settings.get_string("scanner.max_input_bytes") {
+            env::set_var("LLM_GUARD_MAX_INPUT_BYTES", limit);
+        }
+    }
 
     Ok(())
 }
@@ -801,8 +768,8 @@ fn maybe_set_env(var: &str, value: Option<String>) {
     }
 }
 
-fn resolve_max_input_bytes(cli: &Cli) -> Result<usize> {
-    if let Some(bytes) = cli.max_input_bytes {
+fn resolve_max_input_bytes(limit: Option<usize>) -> Result<usize> {
+    if let Some(bytes) = limit {
         return ensure_positive(bytes, "--max-input-bytes CLI flag");
     }
     if let Ok(from_env) = std::env::var("LLM_GUARD_MAX_INPUT_BYTES") {
@@ -851,22 +818,21 @@ where
     String::from_utf8(buffer).context("input contains invalid UTF-8")
 }
 
-async fn list_rules(rules_dir: &Path, json: bool) -> Result<()> {
-    let repo = FileRuleRepository::new(rules_dir);
-    let mut rules = RuleRepository::load_rules(&repo)
+async fn list_rules(repo: FileRuleRepository, json: bool) -> Result<()> {
+    let source = repo.source_label();
+    let repo = Arc::new(repo);
+    DefaultScanner::new(Arc::clone(&repo)).prepare().await?;
+    let mut rules = repo
+        .load_rules()
         .await
-        .with_context(|| format!("failed to load rules from {}", rules_dir.display()))?;
+        .with_context(|| format!("failed to load rules from {source}"))?;
     rules.sort_by(|a, b| a.id.cmp(&b.id));
     if json {
         println!("{}", serde_json::to_string_pretty(&rules)?);
         return Ok(());
     }
 
-    println!(
-        "{} rule(s) loaded from {}",
-        rules.len(),
-        rules_dir.display()
-    );
+    println!("{} rule(s) loaded from {source}", rules.len());
     for rule in rules {
         let kind = match rule.kind {
             RuleKind::Keyword => "keyword",
@@ -889,7 +855,7 @@ async fn list_rules(rules_dir: &Path, json: bool) -> Result<()> {
 }
 
 async fn scan_input(
-    rules_dir: &Path,
+    repo: FileRuleRepository,
     options: ScanInputOptions<'_>,
     provider_profiles: &ProviderProfiles,
 ) -> Result<i32> {
@@ -910,8 +876,8 @@ async fn scan_input(
         max_input_bytes,
     } = options;
 
-    let repo = Arc::new(FileRuleRepository::new(rules_dir));
-    let scanner = Arc::new(DefaultScanner::new(Arc::clone(&repo)));
+    // Validate the pack before waiting for stdin or an update to an empty log.
+    let scanner = DefaultScanner::new(Arc::new(repo)).prepare().await?;
 
     let llm_client: Option<Arc<dyn LlmClient>> = if with_llm {
         let provider_hint = provider
@@ -920,33 +886,10 @@ async fn scan_input(
             .unwrap_or_else(|| "openai".to_string());
         provider_profiles.prime_env(&provider_hint);
 
-        let mut settings = match LlmSettings::from_env() {
-            Ok(s) => s,
-            Err(err) => {
-                if provider
-                    .map(|p| p.eq_ignore_ascii_case("noop"))
-                    .unwrap_or(false)
-                {
-                    LlmSettings {
-                        provider: provider.unwrap().to_string(),
-                        api_key: String::new(),
-                        endpoint: endpoint.map(|s| s.to_string()),
-                        model: model.map(|s| s.to_string()),
-                        deployment: None,
-                        project: None,
-                        workspace: None,
-                        timeout_secs: Some(30),
-                        max_retries: 2,
-                        api_version: None,
-                    }
-                } else {
-                    return Err(err);
-                }
-            }
-        };
-        if let Some(provider_override) = provider {
-            settings.provider = provider_override.to_string();
-        }
+        let mut guard = EnvGuard::new();
+        guard.set("LLM_GUARD_PROVIDER", &provider_hint);
+        let mut settings = LlmSettings::from_env()?;
+        drop(guard);
         let provider_for_defaults = settings.provider.clone();
         provider_profiles.apply_defaults(&provider_for_defaults, &mut settings);
         if let Some(model_override) = model {
@@ -984,25 +927,28 @@ async fn scan_input(
 
     if tail {
         let file = file.ok_or_else(|| anyhow!("--tail requires --file to specify a path"))?;
-        tail_file(
-            scanner,
-            file,
-            json,
-            llm_client,
-            Duration::from_secs(2),
-            None,
-            max_input_bytes,
-        )
-        .await
+        let mut state = TailState::default();
+        loop {
+            if let Some(output) = state
+                .poll(&scanner, file, json, llm_client.as_deref(), max_input_bytes)
+                .await?
+            {
+                println!("{output}");
+            }
+            tokio::select! {
+                _ = sleep(Duration::from_secs(2)) => {},
+                signal = signal::ctrl_c() => {
+                    signal?;
+                    eprintln!("Stopping tail for {}", file.display());
+                    return Ok(state.last_code);
+                }
+            }
+        }
     } else {
         let text = read_input(file, max_input_bytes)
             .await
             .with_context(|| "failed to read input for scanning")?;
-        let mut report = scanner.scan(&text).await?;
-        if let Some(client) = llm_client.as_ref() {
-            let verdict = client.enrich(&text, &report).await?;
-            report.llm_verdict = Some(verdict);
-        }
+        let report = scan_with_verdict(&scanner, &text, llm_client.as_deref()).await?;
         let rendered = render_report(
             &report,
             if json {
@@ -1043,74 +989,51 @@ async fn read_input(path: Option<&Path>, max_input_bytes: usize) -> Result<Strin
     }
 }
 
-async fn tail_file(
-    scanner: Arc<DefaultScanner<FileRuleRepository>>,
-    path: &Path,
-    json: bool,
-    llm_client: Option<Arc<dyn LlmClient>>,
-    poll_interval: Duration,
-    max_iterations: Option<usize>,
-    max_input_bytes: usize,
-) -> Result<i32> {
-    let mut last_snapshot = String::new();
-    let mut last_code = 0;
-    let mut remaining = max_iterations;
-    loop {
-        let metadata = fs::metadata(path)
-            .await
-            .with_context(|| format!("failed to stat tailed file {}", path.display()))?;
-        if metadata.len() > max_input_bytes as u64 {
-            bail!(
-                "tailed file {} exceeds {} bytes ({} bytes on disk)",
-                path.display(),
-                max_input_bytes,
-                metadata.len()
-            );
+async fn scan_with_verdict(
+    scanner: &DefaultScanner<FileRuleRepository>,
+    text: &str,
+    client: Option<&dyn LlmClient>,
+) -> Result<ScanReport> {
+    let mut report = scanner.scan(text).await?;
+    if let Some(client) = client {
+        match client.enrich(text, &report).await {
+            Ok(verdict) => report.llm_verdict = Some(verdict),
+            // A provider error may contain request data. Keep it out of scan logs.
+            Err(_) => eprintln!("Warning: LLM verdict unavailable. Returning the local scan."),
         }
+    }
+    Ok(report)
+}
 
-        let mut file = fs::File::open(path)
-            .await
-            .with_context(|| format!("failed to open tailed file {}", path.display()))?;
-        let contents = read_stream_with_limit(&mut file, max_input_bytes)
-            .await
-            .with_context(|| format!("failed to read tailed file {}", path.display()))?;
-        if contents != last_snapshot {
-            last_snapshot.clear();
-            last_snapshot.push_str(&contents);
-            let mut report = scanner.scan(&contents).await?;
-            if let Some(client) = llm_client.as_ref() {
-                let verdict = client.enrich(&contents, &report).await?;
-                report.llm_verdict = Some(verdict);
-            }
-            let rendered = render_report(
-                &report,
-                if json {
-                    OutputFormat::Json
-                } else {
-                    OutputFormat::Human
-                },
-            )?;
-            println!("\n=== {} ===\n{}", path.display(), rendered);
-            last_code = exit_code_for_band(report.risk_band);
-        }
+#[derive(Default)]
+struct TailState {
+    last_snapshot: String,
+    last_code: i32,
+}
 
-        if let Some(left) = remaining.as_mut() {
-            if *left == 0 {
-                return Ok(last_code);
-            }
-            *left -= 1;
-            if *left == 0 {
-                return Ok(last_code);
-            }
+impl TailState {
+    async fn poll(
+        &mut self,
+        scanner: &DefaultScanner<FileRuleRepository>,
+        path: &Path,
+        json: bool,
+        client: Option<&dyn LlmClient>,
+        max_input_bytes: usize,
+    ) -> Result<Option<String>> {
+        let contents = read_input(Some(path), max_input_bytes).await?;
+        if contents == self.last_snapshot {
+            return Ok(None);
         }
-
-        tokio::select! {
-            _ = sleep(poll_interval) => {},
-            _ = signal::ctrl_c(), if max_iterations.is_none() => {
-                eprintln!("Stopping tail for {}", path.display());
-                return Ok(last_code);
-            }
-        }
+        let report = scan_with_verdict(scanner, &contents, client).await?;
+        let output = if json {
+            render_report(&report, OutputFormat::JsonLine)?
+        } else {
+            let rendered = render_report(&report, OutputFormat::Human)?;
+            format!("\n=== {} ===\n{}", path.display(), rendered)
+        };
+        self.last_code = exit_code_for_band(report.risk_band);
+        self.last_snapshot = contents;
+        Ok(Some(output))
     }
 }
 
@@ -1143,6 +1066,19 @@ async fn run_health(
 
     targets.sort();
     targets.dedup();
+
+    if perform_call && targets.len() > 1 && env::var("LLM_GUARD_API_KEY").is_ok() {
+        let uses_shared_key = targets.iter().any(|name| {
+            !name.eq_ignore_ascii_case("noop")
+                && profiles
+                    .get(name)
+                    .and_then(|profile| profile.api_key.as_ref())
+                    .is_none()
+        });
+        if uses_shared_key {
+            bail!("select one --provider for a live health check with LLM_GUARD_API_KEY");
+        }
+    }
 
     let mut failed = false;
     for provider in targets {
@@ -1219,6 +1155,7 @@ fn init_tracing() {
     let env_filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,tokio=warn"));
     let _ = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
         .with_env_filter(env_filter)
         .try_init();
 }

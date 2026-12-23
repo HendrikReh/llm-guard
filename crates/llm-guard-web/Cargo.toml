@@ -1,0 +1,14 @@
+[package]
+name = "llm-guard-web"
+version = "0.9.1"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+llm-guard-core = { path = "../llm-guard-core" }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"

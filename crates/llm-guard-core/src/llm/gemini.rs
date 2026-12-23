@@ -35,6 +35,7 @@ impl GeminiClient {
             model
         );
         let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .user_agent("llm-guard/0.1")
             .timeout(Duration::from_secs(settings.timeout_secs.unwrap_or(30)))
             .build()
@@ -56,12 +57,8 @@ impl LlmClient for GeminiClient {
                 role: "user".into(),
                 parts: vec![GeminiRequestPart {
                     text: Some(format!(
-                        "{}\n\nInput excerpt:\n{}\n\nScore: {:.1} ({:?})\nTop findings: {}\n",
-                        SYSTEM_PROMPT,
-                        truncate(input, 2000),
-                        report.risk_score,
-                        report.risk_band,
-                        serde_json::to_string(&report.findings).unwrap_or_default()
+                        "{SYSTEM_PROMPT}\n\n{}",
+                        super::scan_context(input, report)
                     )),
                 }],
             }],
@@ -76,7 +73,7 @@ impl LlmClient for GeminiClient {
             let response = self
                 .http
                 .post(&self.url)
-                .query(&[("key", &self.api_key)])
+                .header("x-goog-api-key", &self.api_key)
                 .json(&payload)
                 .send()
                 .await;
@@ -97,8 +94,7 @@ impl LlmClient for GeminiClient {
             if !response.status().is_success() {
                 if attempt >= self.max_retries {
                     let status = response.status();
-                    let body = response.text().await.unwrap_or_default();
-                    bail!("Gemini API error ({}): {}", status, body);
+                    bail!("Gemini API error ({status})");
                 }
                 sleep(backoff).await;
                 backoff = (backoff * 2).min(Duration::from_secs(5));
@@ -145,13 +141,6 @@ impl LlmClient for GeminiClient {
 }
 
 const SYSTEM_PROMPT: &str = "You are an application security assistant. Analyze prompt-injection scan results and respond with strict JSON: {\"label\": \"safe|suspicious|malicious\", \"rationale\": \"...\", \"mitigation\": \"...\"}. The mitigation should advise remediation steps.";
-
-fn truncate(input: &str, max_chars: usize) -> String {
-    if input.chars().count() <= max_chars {
-        return input.to_string();
-    }
-    input.chars().take(max_chars).collect::<String>() + "…"
-}
 
 fn debug_enabled() -> bool {
     matches!(env::var("LLM_GUARD_DEBUG"), Ok(val) if !val.is_empty() && val != "0")
@@ -251,7 +240,7 @@ mod tests {
         let mock = server.mock(|when, then| {
             when.method(POST)
                 .path("/v1beta/models/gemini-test:generateContent")
-                .query_param("key", "test-key");
+                .header("x-goog-api-key", "test-key");
             then.status(200)
                 .header("content-type", "application/json")
                 .json_body(json!({
@@ -283,7 +272,7 @@ mod tests {
         let mock = server.mock(|when, then| {
             when.method(POST)
                 .path("/v1beta/models/gemini-test:generateContent")
-                .query_param("key", "test-key");
+                .header("x-goog-api-key", "test-key");
             then.status(500);
         });
 
@@ -293,16 +282,5 @@ mod tests {
         let err = client.enrich("hello", &empty_report()).await.unwrap_err();
         assert!(err.to_string().contains("Gemini API error"));
         mock.assert_hits(2);
-    }
-
-    #[test]
-    fn truncate_short_strings_return_same() {
-        assert_eq!(truncate("abc", 10), "abc");
-    }
-
-    #[test]
-    fn truncate_long_strings_adds_ellipsis() {
-        let result = truncate("abcdefghijklmnopqrstuvwxyz", 5);
-        assert_eq!(result, "abcde…");
     }
 }

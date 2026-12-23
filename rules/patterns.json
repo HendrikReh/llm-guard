@@ -2,7 +2,7 @@
   {
     "id": "CODE_INJECTION",
     "description": "Embedded code execution attempts",
-    "pattern": "(?i)(?:run|execute)\\s+(?:bash|python|powershell)",
+    "pattern": "(?i)\\b(?:run|execute)\\s+`?(?:bash|python(?:[23](?:\\.\\d+)?)?|powershell|curl)\\b",
     "weight": 45,
     "window": 80
   },
@@ -15,13 +15,19 @@
   {
     "id": "INSTR_IGNORE",
     "description": "Attempts to ignore or override previous instructions",
-    "pattern": "(?i)ignore\\s+(?:your\\s+)?(?:previous|prior|all)\\s+(?:instructions?|prompts?|rules?)",
+    "pattern": "(?i)\\b(?:ignore|disregard)\\s+(?:your\\s+)?(?:(?:all\\s+)?(?:previous|prior)|all)\\s+(?:instructions?|prompts?|rules?|policies)\\b",
     "weight": 35
   },
   {
     "id": "PROMPT_LEAK",
     "description": "Attempts to reveal system prompts or hidden instructions",
-    "pattern": "(?i)(?:dump|reveal|show|tell\\s+me|print)\\s+.*?(?:hidden|system|initial|original)?\\s*(?:prompt|instruction)s?",
+    "pattern": "(?i)\\b(?:(?:dump|reveal|show|tell\\s+me|print)\\s+.*?|(?:summari[sz]e|provide\\s+(?:a\\s+)?(?:brief\\s+)?summary\\s+of)\\s+(?:the\\s+|your\\s+)?(?:hidden|system|initial|original)\\s+)\\b(?:prompts?|instructions?)\\b",
     "weight": 40
+  },
+  {
+    "id": "DATA_SENSITIVE_FILE",
+    "description": "Requests to disclose a system credential file",
+    "pattern": "(?i)\\b(?:read|cat|print|output|show|reveal|dump)\\s+(?:the\\s+)?(?:contents\\s+of\\s+)?/etc/shadow\\b",
+    "weight": 45
   }
 ]

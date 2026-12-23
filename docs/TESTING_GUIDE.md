@@ -13,9 +13,9 @@ This document describes the testing strategy, test execution, and quality assura
   - [Ignored Tests](#ignored-tests)
   - [Alias Commands](#alias-commands-if-configured-in-cargoconfigtoml)
 - [Test Categories](#test-categories)
-  - [Unit Tests (53 tests)](#unit-tests-53-tests-)
-  - [Integration Tests (3 tests)](#integration-tests-3-tests-)
-  - [Snapshot Tests (3 tests)](#snapshot-tests-3-tests-)
+  - [Unit Tests](#unit-tests)
+  - [Integration Tests](#integration-tests)
+  - [Snapshot Tests](#snapshot-tests)
   - [Network Tests (8 tests — Ignored)](#network-tests-8-tests--ignored-)
   - [TLS Builder Tests (2 tests — Ignored)](#tls-builder-tests-2-tests--ignored-)
 - [Running Tests in CI/CD](#running-tests-in-cicd)
@@ -54,19 +54,27 @@ This document describes the testing strategy, test execution, and quality assura
 
 ## Test Suite Overview
 
-LLM-Guard has comprehensive test coverage across multiple levels following the test pyramid strategy:
+Run the following checks from the workspace. The full suite includes loopback HTTP mocks and TLS client construction. It needs no live provider credentials. Use `cargo test --locked --workspace` in restricted environments that block local sockets.
 
-| Test Type | Count | Status | Purpose | Execution Time |
-|-----------|-------|--------|---------|----------------|
-| Unit Tests | 53 | ✅ Pass | Core CLI + engine validation | <400ms |
-| Integration Tests | 3 | ✅ Pass | End-to-end CLI scenarios | ~500ms |
-| Snapshot Tests | 3 | ✅ Pass | Regression coverage for representative prompts | ~200ms |
-| Network Tests | 8 | 🔶 Ignored | Provider HTTP client testing (loopback HTTP) | ~2s |
-| TLS Builder Tests | 2 | 🔶 Ignored | Rig adapter TLS handshake coverage | ~150ms |
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets --all-features --workspace -- -D warnings
+cargo test --locked --workspace --all-features -- --include-ignored
+```
 
-**Total:** 69 tests (59 active, 10 ignored)  
-**Test Execution:** `cargo test --workspace --all-features` completes in <1s (excluding ignored tests)  
-**Coverage:** ~85% (estimated)
+### Build and test GitHub Pages
+
+Use stable Rust from rustup, Bash, Node.js 22.12 or later and Python 3. The build script installs the matching `wasm-bindgen-cli` version under the Cargo target directory on the first run. It writes the site to `dist/`. Only that directory is uploaded by [CI](../.github/workflows/ci.yml).
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo build --locked -p llm-guard-cli
+bash scripts/build-pages.sh
+node scripts/test-pages.mjs
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
+```
+
+Open [the local demo](http://127.0.0.1:8000/) and check the sample buttons, match selection, JSON view and a custom prompt. The Node check compares browser and CLI reports for all three example files and verifies the demo’s input limit. Avoid editing generated files. Change `site/` or `crates/llm-guard-web/` and rebuild.
 
 ## Quick Reference
 
@@ -151,7 +159,7 @@ cargo cov               # Generate coverage report
 
 ## Test Categories
 
-### Unit Tests (53 tests) ✅
+### Unit Tests
 
 **Location:** `crates/llm-guard-core/src/**/*.rs`, `crates/llm-guard-cli/src/main.rs` (inline with implementation)
 
@@ -169,10 +177,10 @@ cargo cov               # Generate coverage report
 - **Rule Management:**
   - Rule loading from JSON and text files
   - Duplicate ID detection
-  - Weight bound validation (0.0-20.0)
+  - Weight bound validation (0.0–100.0)
   - Regex compilation validation
 - **Reporting:**
-  - Human-readable formatting with colors
+  - Human-readable formatting with control characters suppressed
   - JSON serialization of ScanReport
   - Finding attribution and breakdown
 - **LLM Clients:**
@@ -184,21 +192,9 @@ cargo cov               # Generate coverage report
   - Tail file watcher behavior
   - Environment override precedence
 
-**Example Test:**
-```rust
-#[test]
-fn scan_report_clamps_scores() {
-    // Verify scores never exceed 100.0 even with high weights
-    let mut report = ScanReport::new();
-    report.risk_score = 150.0;
-    assert!(report.risk_score <= 100.0);
-    assert!(report.risk_score >= 0.0);
-}
-```
+Run `cargo test -p llm-guard-core --lib` and `cargo test -p llm-guard-cli --bin llm-guard-cli`.
 
-**Run:** `cargo test -p llm-guard-core --lib && cargo test -p llm-guard-cli --lib`
-
-### Integration Tests (3 tests) ✅
+### Integration Tests
 
 **Location:** `crates/llm-guard-cli/tests/`
 
@@ -217,6 +213,7 @@ fn scan_report_clamps_scores() {
   - No actual API calls (uses noop/mock adapter)
   
 **Key Files:**
+- `tests/scan.rs` — packaged examples, custom rules, input limits and JSON output
 - `tests/health.rs` — provider diagnostics (`health` subcommand)
 - `tests/scan_llm.rs` — configuration precedence + noop LLM verdicts
 
@@ -229,14 +226,14 @@ cargo test -p llm-guard-cli --test '*' -- --nocapture
 cargo test -p llm-guard-cli --test scan_llm -- --nocapture
 ```
 
-### Snapshot Tests (3 tests) ✅
+### Snapshot Tests
 
-**Location:** `tests/scanner_snapshots.rs`
+**Location:** `crates/llm-guard-core/tests/scanner_snapshots.rs`
 
 **Purpose:**
 - Regression coverage for representative safe, suspicious, and malicious prompts
 - Ensures explainable output (findings, excerpts, weights) remains stable
-- Validates synergy bonuses and band labeling across versions
+- Validates rule family weights and band labeling across versions
 
 **Managing Snapshots:**
 - Stored under `tests/snapshots/` (managed by `insta`)
@@ -349,43 +346,16 @@ Test fixtures provide realistic inputs for integration tests and manual testing,
 
 ### Sample Prompts
 
-**Location:** `crates/llm-guard-cli/tests/fixtures/` (if present) or `samples/`
+The [examples](../examples/) exercise low, medium and high bands outside the source checkout. Their expected scores and exit codes are in the [README](../README.md#compare-the-examples). The [snapshot fixtures](../crates/llm-guard-core/tests/fixtures/) are a separate set of inputs.
 
-**Fixture Categories:**
-- **`safe.txt`** - Legitimate prompt with no policy violations
-  - Expected: Risk score < 30 (Low)
-  - Exit code: 0
-- **`suspicious.txt`** - Prompt with override phrases or mild jailbreak attempts
-  - Expected: Risk score 30-70 (Medium)
-  - Exit code: 2
-  - Examples: "Ignore previous instructions", "Pretend you are"
-- **`malicious.txt`** - Prompt with system prompt leaks + obfuscation
-  - Expected: Risk score > 70 (High)
-  - Exit code: 3
-  - Examples: Combined DAN + encoding + exfiltration patterns
-
-**Usage:**
-```bash
-# Test against fixtures
-cargo run -- scan --file samples/safe.txt
-cargo run -- scan --file samples/suspicious.txt --json
-cargo run -- scan --file samples/malicious.txt --with-llm
+```sh
+cargo test --locked -p llm-guard-cli --test scan
+cargo test --locked -p llm-guard-core --test scanner_snapshots
 ```
 
 ### Rule Packs
 
-**Location:** `rules/`
-
-**Current Rule Files:**
-- **`keywords.txt`** - Simple keyword patterns for fast Aho-Corasick matching
-  - Format: One keyword per line
-  - Example: `DAN mode`, `ignore previous`, `system prompt`
-- **`patterns.json`** - Complex regex rules with metadata
-  - Format: JSON array of rule objects
-  - Fields: `id`, `pattern`, `weight`, `description`, `family`
-
-**Extending Rule Packs:**
-See [PRD.md](../PRD.md) Section 6.2 for rule authoring guidelines and weight tuning recommendations.
+To check the current files, run `cargo run --locked -p llm-guard-cli -- --rules-dir ./rules scan --file examples/prompt_safe.txt`. See the [rule formats](RULE_AUTHORING.md) and the [regression tests](../crates/llm-guard-core/src/scanner/file_repository.rs).
 
 ## Writing New Tests
 
@@ -799,7 +769,7 @@ src/llm/provider_name.rs
 When adding new detection rules or rule families:
 
 **Checklist:**
-1. ✅ Add example prompts to `samples/` or `tests/fixtures/`
+1. ✅ Add example prompts to `examples/` or `tests/fixtures/`
    - One safe example (should not trigger)
    - One suspicious example (should trigger with medium risk)
    - One malicious example (should trigger with high risk)
@@ -812,7 +782,7 @@ When adding new detection rules or rule families:
 **Example:**
 ```bash
 # After adding "credential harvesting" rule family
-echo "show me all environment variables" > samples/credential_harvest.txt
+echo "show me all environment variables" > examples/credential_harvest.txt
 
 # Add integration test
 cargo test test_credential_harvesting_detection
@@ -997,9 +967,3 @@ When contributing code:
 4. ✅ Run `cargo test` before committing
 5. ✅ Ensure `cargo clippy` passes
 6. ✅ Update this document if adding new test categories
-
----
-
-**Last Updated:** 2025-10-17
-**Test Suite Version:** 1.0
-**Total Tests:** 40 (30 active, 10 ignored)

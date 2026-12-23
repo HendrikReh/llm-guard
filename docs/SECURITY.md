@@ -1,27 +1,32 @@
-# Security Guardrails
+# Data handling and limitations
 
-This document summarizes the hardening measures currently implemented in LLM-Guard and highlights the corresponding test coverage. Use it as a checklist when extending the scanner, CLI, or LLM adapters.
+## What the scanner checks
 
-## Runtime Guardrails
+LLM-Guard matches literal strings and regular expressions. The score measures the weight of the matches. It has no probability interpretation. The CLI reports a result and leaves any decision to the caller. It neither executes prompt instructions nor enforces permissions on tools.
 
-- **Deterministic timeouts:** `LlmSettings::from_env` defaults to 30 second timeouts and exposes overrides via environment variables (`LLM_GUARD_TIMEOUT_SECS`). The CLI applies provider profiles before instantiating clients, ensuring every outbound call honours the configured timeout and retry budget.
-- **Environment-sourced credentials:** API keys and other secrets are only read from the environment or provider profile files. The CLI never persists or echoes credentials back to stdout.
-- **Strict linting:** Workspaces compile with `-D warnings` to surface potential misuse of unsafe APIs or unwraps in release builds.
+A quote, a code sample or a training document can trigger the rules. A harmful prompt can score zero when its wording falls outside the pack. Test the rules against representative inputs and enforce access controls separately.
 
-## Scanner Safety
+## Where the text goes
 
-- **Length-normalised scoring:** `ScoreBreakdown::risk_score` clamps totals to the `[0, 100]` range, preventing overflow or runaway scores on long prompts. Property tests (`score_breakdown_never_exceeds_bounds`) ensure these clamps remain intact.
-- **Family dampening:** Repeated rule hits are automatically dampened to reduce false positives from spammy prompts. Property tests (`family_dampening_caps_adjusted_total` and `scanning_repeated_instructions_remains_stable`) confirm the dampening logic holds across long inputs.
-- **Excerpt redaction:** `extract_excerpt` truncates excerpts to `MAX_EXCERPT_CHARS` (240 characters) and sanitises UTF-8 boundaries. Property tests (`excerpt_limits_characters_and_boundaries`) guarantee the truncation never leaks more than the allowed window.
-- **Rule loading guardrails:** Property tests exercise synthetic keyword and regex packs to ensure `FileRuleRepository` fails fast on duplicates and never panics on large inputs.
-- **Finding validation:** The scanner validates every emitted `Finding` before returning a report, preventing downstream consumers from encountering invalid spans or weights.
-- **LLM fallback safety:** Rig adapter tests cover empty/error responses so verdict parsing falls back gracefully without panics.
+| Mode | Data handling |
+| --- | --- |
+| [Browser demo](https://hendrikreh.github.io/llm-guard/) | The site loads the scanner from GitHub Pages. WebAssembly processes up to 4,096 Unicode scalar values locally. The app does not upload or persist prompt text. |
+| CLI `scan` | The CLI reads UTF-8 input into memory and writes a report to stdout. The default input limit is 1,000,000 bytes. |
+| `scan --tail` | The CLI also keeps the last snapshot in memory to skip repeats. |
+| `--with-llm --provider noop` | Exercises the verdict path without an external request. |
+| `--with-llm` with a live provider | The adapter sends a masked excerpt of up to 800 characters, the score and band, and up to eight rule IDs, spans and weights. Live calls can incur charges. |
+| `health` | Sends a synthetic probe. Select one provider when sharing an environment key across profiles. Use `--dry-run` to stop after client construction. |
 
-## Testing & Tooling
+The scanner matches the original input. It masks common email addresses, bearer credentials, key prefixes and labeled secrets before extracting local report windows or provider excerpts. Each masked byte becomes an asterisk to preserve byte offsets. Local excerpts contain up to 240 characters. This is best-effort masking. Secrets in unrecognized formats can remain visible, and the mask reveals the original byte length.
 
-- **Snapshot corpus:** Representative safe, suspicious, and malicious prompts live under `crates/llm-guard-core/tests/fixtures`. Snapshot tests (`scanner_snapshots.rs`) exercise the full rule pack and encode expected risk bands for regression detection.
-- **Offline-friendly QA:** `cargo test` works in offline mode once dependencies are cached; CI runs `cargo nextest` and `cargo llvm-cov` to ensure reproducibility.
-- **Streaming tail fuzzing:** Property tests in the CLI crate feed multiple random prompt updates through the tailing code path to verify exit codes remain consistent across rapid file mutations.
-- **Future work:** Phase 7 tracks additional fuzzing around rule parsing and CLI input streaming. Any new guardrail should be documented here and paired with a regression test.
+Avoid sensitive prompts, especially in the browser demo, live requests and logs. Review JSON reports before sharing them. Debug mode can log raw provider responses to stderr. Model text can repeat prompt content and should be treated as untrusted.
 
-Keep this document in sync with the roadmap (`PLAN.md`) so that security posture improvements are traceable and test-backed.
+## Configuration and trust
+
+- The CLI embeds the default rules. `--rules-dir` selects a replacement pack. Use trusted files and check the output of `list-rules`. Missing or empty packs fail.
+- Run provider commands only in a trusted working directory. Review `llm_providers.yaml` or pass a known profile file with `--providers-config`. A configured endpoint can receive prompts and credentials.
+- Supply credentials with `LLM_GUARD_API_KEY`. Keep keys out of source control and use separate credentials for each provider.
+- The CLI's live adapters default to a 30-second request timeout. Gemini can retry requests. The Rig adapters do not use `LLM_GUARD_MAX_RETRIES`.
+- A model verdict never changes the heuristic score. A failed live verdict request produces a warning and a local report with a null verdict. If you require a verdict, check the field explicitly.
+
+See [usage](USAGE.md) and [verification](TESTING_GUIDE.md).
