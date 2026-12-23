@@ -505,18 +505,27 @@ struct Options {
     providers_config: PathBuf,
 }
 
+fn init_app(cx: &mut App) {
+    gpui_kit::init(cx);
+    let quit = if cfg!(target_os = "macos") {
+        "cmd-q"
+    } else {
+        "ctrl-q"
+    };
+    cx.bind_keys([KeyBinding::new(quit, Quit, None)]);
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.quit();
+        }
+    })
+    .detach();
+}
+
 fn main() {
     let args = Options::parse();
     gpui_kit::application().with_assets(Assets).run(move |cx| {
-        gpui_kit::init(cx);
-        cx.bind_keys([KeyBinding::new("secondary-q", Quit, None)]);
-        cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
+        init_app(cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
@@ -549,7 +558,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("profiles.yaml");
         let (handle, view) = cx.update(|cx| {
-            gpui_kit::init(cx);
+            init_app(cx);
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| Inspector::new(None, config.clone(), window, cx))
             })

@@ -602,7 +602,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("providers.yaml");
         let (handle, view) = cx.update(|cx| {
-            gpui_kit::init(cx);
+            crate::init_app(cx);
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| Inspector::new(None, config.clone(), window, cx))
             })
