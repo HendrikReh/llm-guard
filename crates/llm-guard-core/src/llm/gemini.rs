@@ -1,4 +1,4 @@
-use super::{review::ResponseFormat, PreparedReview, ReviewData, SYSTEM_PROMPT};
+use super::{review::ReviewFormat, PreparedReview, ReviewData, SYSTEM_PROMPT};
 use super::{LlmClient, LlmSettings};
 use crate::scanner::{LlmVerdict, ScanReport};
 use anyhow::{anyhow, bail, Context, Result};
@@ -51,18 +51,6 @@ impl GeminiClient {
     }
 
     pub(super) fn prepare(&self, data: ReviewData) -> Result<PreparedReview> {
-        let payload = GeminiRequest {
-            contents: vec![GeminiRequestContent {
-                role: "user".into(),
-                parts: vec![GeminiRequestPart {
-                    text: Some(format!("{SYSTEM_PROMPT}\n\n{}", data.json())),
-                }],
-            }],
-            generation_config: Some(GeminiGenerationConfig {
-                response_mime_type: "application/json".to_string(),
-            }),
-        };
-
         let request = self
             .http
             .post(&self.url)
@@ -70,13 +58,27 @@ impl GeminiClient {
         PreparedReview::new(
             data,
             self.model.clone(),
-            ResponseFormat::Gemini,
+            ReviewFormat::Gemini,
             self.http.clone(),
             request,
-            &payload,
             self.max_retries,
         )
     }
+}
+
+pub(super) fn encode(context: String) -> Result<String> {
+    let payload = GeminiRequest {
+        contents: vec![GeminiRequestContent {
+            role: "user".into(),
+            parts: vec![GeminiRequestPart {
+                text: Some(format!("{SYSTEM_PROMPT}\n\n{context}")),
+            }],
+        }],
+        generation_config: Some(GeminiGenerationConfig {
+            response_mime_type: "application/json".to_string(),
+        }),
+    };
+    Ok(serde_json::to_string_pretty(&payload)?)
 }
 
 #[async_trait]

@@ -15,7 +15,7 @@ const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
 const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-4-5";
 const MAX_OUTPUT_TOKENS: u64 = 200;
 const TEMPERATURE: f64 = 0.1;
-use super::{review::ResponseFormat, PreparedReview, ReviewData, SYSTEM_PROMPT};
+use super::{review::ReviewFormat, PreparedReview, ReviewData, SYSTEM_PROMPT};
 
 struct RigCompletionConfig {
     provider_label: &'static str,
@@ -215,7 +215,8 @@ pub(super) fn prepare(
     data: ReviewData,
 ) -> Result<PreparedReview> {
     let client = RigLlmClient::for_kind(kind, settings)?;
-    let request = client.request(data.json());
+    // Retain the SDK options without retaining a second client or its credentials.
+    let template = client.request(String::new());
     let base = settings
         .endpoint
         .as_deref()
@@ -227,41 +228,21 @@ pub(super) fn prepare(
         .timeout(client.config.timeout)
         .build()?;
     let model = client.model_id;
-    let (post, payload) = match kind {
-        ProviderKind::OpenAi => {
-            let body =
-                openai::responses_api::CompletionRequest::try_from((model.clone(), request))?;
-            (
-                http.post(format!("{base}/responses"))
-                    .bearer_auth(&settings.api_key),
-                serde_json::to_value(body)?,
-            )
-        }
-        ProviderKind::Anthropic => {
-            let messages = request
-                .chat_history
-                .into_iter()
-                .map(anthropic::completion::Message::try_from)
-                .collect::<Result<Vec<_>, _>>()?;
-            (
-                http.post(format!("{base}/v1/messages"))
-                    .header("x-api-key", &settings.api_key)
-                    .header(
-                        "anthropic-version",
-                        settings
-                            .api_version
-                            .as_deref()
-                            .unwrap_or(anthropic::ANTHROPIC_VERSION_LATEST),
-                    ),
-                json!({"model": model, "system": request.preamble, "messages": messages,
-                    "max_tokens": request.max_tokens, "temperature": request.temperature}),
-            )
-        }
+    let post = match kind {
+        ProviderKind::OpenAi => http
+            .post(format!("{base}/responses"))
+            .bearer_auth(&settings.api_key),
+        ProviderKind::Anthropic => http
+            .post(format!("{base}/v1/messages"))
+            .header("x-api-key", &settings.api_key)
+            .header(
+                "anthropic-version",
+                settings
+                    .api_version
+                    .as_deref()
+                    .unwrap_or(anthropic::ANTHROPIC_VERSION_LATEST),
+            ),
         ProviderKind::Azure => {
-            let mut messages = vec![openai::Message::system(SYSTEM_PROMPT)];
-            for message in request.chat_history {
-                messages.extend(Vec::<openai::Message>::try_from(message)?);
-            }
             let mut url = reqwest::Url::parse(base)?;
             url.path_segments_mut()
                 .map_err(|_| anyhow::anyhow!("invalid Azure URL"))?
@@ -271,22 +252,53 @@ pub(super) fn prepare(
                 "api-version",
                 settings.api_version.as_deref().unwrap_or("2024-10-21"),
             );
-            (
-                http.post(url).header("api-key", &settings.api_key),
-                json!({"model": model, "messages": messages, "temperature": request.temperature}),
-            )
+            http.post(url).header("api-key", &settings.api_key)
         }
         _ => bail!("unsupported review provider"),
     };
     PreparedReview::new(
         data,
         model,
-        ResponseFormat::Rig(kind),
+        ReviewFormat::Rig(kind, Box::new(template)),
         http,
         post,
-        &payload,
         0,
     )
+}
+
+pub(super) fn encode(
+    kind: ProviderKind,
+    model: &str,
+    template: &rig::completion::CompletionRequest,
+    context: String,
+) -> Result<String> {
+    let request = rig::completion::CompletionRequest {
+        chat_history: OneOrMany::one(context.into()),
+        ..template.clone()
+    };
+    let payload = match kind {
+        ProviderKind::OpenAi => serde_json::to_value(
+            openai::responses_api::CompletionRequest::try_from((model.to_owned(), request))?,
+        )?,
+        ProviderKind::Anthropic => {
+            let messages = request
+                .chat_history
+                .into_iter()
+                .map(anthropic::completion::Message::try_from)
+                .collect::<Result<Vec<_>, _>>()?;
+            json!({"model": model, "system": request.preamble, "messages": messages,
+                "max_tokens": request.max_tokens, "temperature": request.temperature})
+        }
+        ProviderKind::Azure => {
+            let mut messages = vec![openai::Message::system(SYSTEM_PROMPT)];
+            for message in request.chat_history {
+                messages.extend(Vec::<openai::Message>::try_from(message)?);
+            }
+            json!({"model": model, "messages": messages, "temperature": request.temperature})
+        }
+        _ => bail!("unsupported review provider"),
+    };
+    Ok(serde_json::to_string_pretty(&payload)?)
 }
 
 pub(super) async fn decode(
