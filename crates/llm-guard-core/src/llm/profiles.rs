@@ -35,6 +35,20 @@ pub struct ProviderProfile {
     pub timeout_secs: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_retries: Option<u32>,
+    /// Omit for the original behavior. Explicit values must be YAML booleans.
+    #[serde(
+        default,
+        deserialize_with = "explicit_bool",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub include_scan_details: Option<bool>,
+}
+
+// Treat an empty value as a configuration error, not permission to share.
+fn explicit_bool<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -146,7 +160,11 @@ impl ProviderProfile {
                 .entry("LLM_GUARD_MAX_RETRIES".into())
                 .or_insert_with(|| "0".into());
         }
-        LlmSettings::from_map(values)
+        let mut settings = LlmSettings::from_map(values)?;
+        if let Some(include) = self.include_scan_details {
+            settings.include_scan_details = include;
+        }
+        Ok(settings)
     }
 }
 
@@ -245,6 +263,7 @@ mod tests {
         fs::write(&path,"- name: azure\n  deployment: security-deployment\n  endpoint: https://example.com\n  timeout_secs: 60\n  max_retries: 4\n  api_key: test-key\n  project: project\n  workspace: workspace\n  api_version: 2024-02-01\n").unwrap();
         let original = ProviderProfiles::load(&path).unwrap();
         let settings = original.get("Azure").unwrap().settings().unwrap();
+        assert!(settings.include_scan_details);
         assert_eq!(settings.deployment.as_deref(), Some("security-deployment"));
         assert_eq!(settings.timeout_secs, Some(60));
         assert_eq!(settings.max_retries, 4);
@@ -267,6 +286,51 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        }
+    }
+
+    #[test]
+    fn scan_sharing_round_trips_per_profile_and_rejects_ambiguous_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profiles.yaml");
+        fs::write(&path, "- name: legacy\n  provider: ollama\n- name: private\n  provider: ollama\n  include_scan_details: false\n").unwrap();
+        let original = ProviderProfiles::load(&path).unwrap();
+        assert!(
+            original
+                .profile("legacy")
+                .settings()
+                .unwrap()
+                .include_scan_details
+        );
+        assert!(
+            !original
+                .profile("private")
+                .settings()
+                .unwrap()
+                .include_scan_details
+        );
+        let mut updated = original.clone();
+        updated.providers[0].include_scan_details = Some(true);
+        updated.save(&path, &original).unwrap();
+        let saved = ProviderProfiles::load(&path).unwrap();
+        assert!(updated == saved);
+        assert_eq!(saved.profile("LEGACY").include_scan_details, Some(true));
+        assert_eq!(saved.profile("private").include_scan_details, Some(false));
+        assert!(
+            !saved
+                .profile("private")
+                .resolve(HashMap::new())
+                .unwrap()
+                .include_scan_details
+        );
+
+        for value in ["", "null", "1", "'false'", "yes"] {
+            fs::write(
+                &path,
+                format!("providers:\n  - name: ollama\n    include_scan_details: {value}\n"),
+            )
+            .unwrap();
+            assert!(ProviderProfiles::load(&path).is_err(), "accepted {value:?}");
         }
     }
 

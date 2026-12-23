@@ -14,6 +14,7 @@ pub struct AnthropicClient {
     api_key: String,
     model: String,
     max_retries: u32,
+    include_scan_details: bool,
 }
 
 impl AnthropicClient {
@@ -40,6 +41,7 @@ impl AnthropicClient {
                 .clone()
                 .unwrap_or_else(|| "claude-3-haiku-20240307".to_string()),
             max_retries: settings.max_retries,
+            include_scan_details: settings.include_scan_details,
         })
     }
 }
@@ -52,7 +54,7 @@ impl LlmClient for AnthropicClient {
             system: super::SYSTEM_PROMPT.to_string(),
             messages: vec![AnthropicMessage {
                 role: "user".into(),
-                content: super::scan_context(input, report),
+                content: super::scan_context(input, report, self.include_scan_details),
             }],
             max_tokens: 200,
         };
@@ -167,6 +169,7 @@ mod tests {
             workspace: None,
             timeout_secs: Some(5),
             max_retries: 0,
+            include_scan_details: true,
             api_version: None,
         }
     }

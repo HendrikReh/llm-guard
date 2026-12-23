@@ -1,6 +1,8 @@
 # Copy to llm_providers.yaml in a trusted working directory, or use the Inspector.
 # Model IDs are examples. Set the exact names installed or available to you.
 # A default selects a profile. Scanning is local until you request a model verdict.
+# include_scan_details defaults to true per profile in Inspector and the CLI.
+# Set it to false to keep scores, risk levels and match metadata local.
 default_provider: offline
 providers:
   - name: offline
@@ -8,6 +10,7 @@ providers:
   - name: ollama
     endpoint: http://127.0.0.1:11434/v1
     model: llama3.2
+    include_scan_details: true
     timeout_secs: 60
     max_retries: 1
   - name: omlx
@@ -23,6 +26,7 @@ providers:
   - name: openrouter
     endpoint: https://openrouter.ai/api/v1
     model: openai/gpt-4o-mini
+    include_scan_details: false
     api_key_env: OPENROUTER_API_KEY
   - name: openai
     model: gpt-4o-mini

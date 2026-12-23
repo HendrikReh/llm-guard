@@ -15,6 +15,7 @@ pub struct GeminiClient {
     model: String,
     api_key: String,
     max_retries: u32,
+    include_scan_details: bool,
 }
 
 impl GeminiClient {
@@ -47,6 +48,7 @@ impl GeminiClient {
             model,
             api_key: settings.api_key.clone(),
             max_retries: settings.max_retries,
+            include_scan_details: settings.include_scan_details,
         })
     }
 
@@ -62,6 +64,7 @@ impl GeminiClient {
             self.http.clone(),
             request,
             self.max_retries,
+            self.include_scan_details,
         )
     }
 }
@@ -202,6 +205,7 @@ mod tests {
             workspace: None,
             timeout_secs: Some(5),
             max_retries: 0,
+            include_scan_details: true,
             api_version: None,
         }
     }

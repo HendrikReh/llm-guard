@@ -11,12 +11,14 @@ A quote, a code sample or a training document can trigger the rules. A harmful p
 | Mode | Data handling |
 | --- | --- |
 | [Browser demo](https://hendrikreh.github.io/llm-guard/) | The site loads the scanner from GitHub Pages. WebAssembly processes up to 4,096 Unicode scalar values locally. The app does not upload or persist prompt text. |
-| Inspector | The editor and up to five recent scans stay in memory. **Validate** and the [editable preview](INSPECTOR.md#review-a-request-before-sending) run locally. **Confirm & send** shares the reviewed excerpt. Turn off **Include scan details** to omit the score, risk band and all match metadata. Each new preview starts with details included. Cancel or Escape discards the draft. |
+| Inspector | The editor and up to five recent scans stay in memory. **Validate** and the [editable preview](INSPECTOR.md#review-a-request-before-sending) run locally. **Confirm & send** shares the reviewed excerpt. **Include scan details** starts at the saved profile default and can be changed for one request. Cancel or Escape discards the draft. |
 | CLI `scan` | The CLI reads UTF-8 input into memory and writes a report to stdout. The default input limit is 1,000,000 bytes. |
 | `scan --tail` | The CLI also keeps the last snapshot in memory to skip repeats. |
 | `--with-llm --provider noop` | Exercises the verdict path without an external request. |
-| `--with-llm` with a live provider | The adapter sends a masked excerpt of up to 800 characters, the score and band, and up to eight rule IDs, spans and weights. Live calls can incur charges. |
+| `--with-llm` with a live provider | The CLI sends up to 800 characters of masked input. It applies the profile’s `include_scan_details` setting without a preview. Live calls can incur charges. |
 | `health` | Sends a synthetic probe. Select one provider when sharing an environment key across profiles. Use `--dry-run` to stop after client construction. |
+
+Inspector and the CLI include the score, risk band and up to eight rule IDs, spans and weights by default. To omit all of those fields for a [named profile](INSPECTOR.md#configure-the-same-profiles-in-yaml), set `include_scan_details: false`. The reviewed excerpt still goes to the provider.
 
 The scanner matches the original input. It masks common email addresses, bearer credentials, key prefixes and labeled secrets before extracting local report windows or provider excerpts. Each masked byte becomes an asterisk to preserve byte offsets. Local excerpts contain up to 240 characters. This is best-effort masking. Secrets in unrecognized formats can remain visible, and the mask reveals the original byte length.
 
