@@ -1,4 +1,4 @@
-use std::{collections::HashSet, fs, path::PathBuf};
+use std::{borrow::Cow, collections::HashSet, fs, io::ErrorKind, path::PathBuf};
 
 use anyhow::{Context, Result};
 
@@ -7,7 +7,7 @@ use once_cell::sync::OnceCell;
 
 /// Loads rules from filesystem files (`keywords.txt` and `patterns.json`) located under a base directory.
 pub struct FileRuleRepository {
-    base_path: PathBuf,
+    base_path: Option<PathBuf>,
     cache: OnceCell<Vec<Rule>>,
 }
 
@@ -15,27 +15,41 @@ impl FileRuleRepository {
     /// Create a repository rooted at the given directory.
     pub fn new(base_path: impl Into<PathBuf>) -> Self {
         Self {
-            base_path: base_path.into(),
+            base_path: Some(base_path.into()),
             cache: OnceCell::new(),
         }
     }
 
-    fn keywords_path(&self) -> PathBuf {
-        self.base_path.join("keywords.txt")
+    /// Use the same rule files as the checkout, embedded at compile time.
+    pub fn bundled() -> Self {
+        Self {
+            base_path: None,
+            cache: OnceCell::new(),
+        }
     }
 
-    fn patterns_path(&self) -> PathBuf {
-        self.base_path.join("patterns.json")
+    fn read_pack(&self, name: &str, bundled: &'static str) -> Result<Option<Cow<'static, str>>> {
+        let Some(dir) = &self.base_path else {
+            return Ok(Some(Cow::Borrowed(bundled)));
+        };
+        let path = dir.join(name);
+        match fs::read_to_string(&path) {
+            Ok(text) => Ok(Some(Cow::Owned(text))),
+            // A custom pack can contain just one of the two files.
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err).with_context(|| format!("failed to read {}", path.display())),
+        }
     }
 
     fn load_keywords(&self, seen: &mut HashSet<String>) -> Result<Vec<Rule>> {
         let mut rules = Vec::new();
-        let path = self.keywords_path();
-        if !path.exists() {
+        let Some(content) = self.read_pack(
+            "keywords.txt",
+            include_str!("../../../../rules/keywords.txt"),
+        )?
+        else {
             return Ok(rules);
-        }
-        let content = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read keyword rule file at {}", path.display()))?;
+        };
         for (idx, line) in content.lines().enumerate() {
             let trimmed = line.trim();
             if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -44,8 +58,7 @@ impl FileRuleRepository {
             let parts: Vec<_> = trimmed.splitn(4, '|').map(str::trim).collect();
             if parts.len() != 4 {
                 return Err(anyhow::anyhow!(
-                    "invalid keyword rule format at {}:{} (expected id|weight|description|pattern)",
-                    path.display(),
+                    "invalid keyword rule format at keywords.txt:{} (expected id|weight|description|pattern)",
                     idx + 1
                 ));
             }
@@ -55,10 +68,9 @@ impl FileRuleRepository {
             }
             let weight: f32 = parts[1].parse().with_context(|| {
                 format!(
-                    "invalid weight `{}` for rule `{}` at {}:{}",
+                    "invalid weight `{}` for rule `{}` at keywords.txt:{}",
                     parts[1],
                     id,
-                    path.display(),
                     idx + 1
                 )
             })?;
@@ -70,18 +82,15 @@ impl FileRuleRepository {
 
     fn load_patterns(&self, seen: &mut HashSet<String>) -> Result<Vec<Rule>> {
         let mut rules = Vec::new();
-        let path = self.patterns_path();
-        if !path.exists() {
+        let Some(raw) = self.read_pack(
+            "patterns.json",
+            include_str!("../../../../rules/patterns.json"),
+        )?
+        else {
             return Ok(rules);
-        }
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read pattern rule file at {}", path.display()))?;
-        let items: Vec<JsonRule> = serde_json::from_str(&raw).with_context(|| {
-            format!(
-                "invalid JSON structure in pattern rule file at {}",
-                path.display()
-            )
-        })?;
+        };
+        let items: Vec<JsonRule> =
+            serde_json::from_str(&raw).context("invalid JSON structure in patterns.json")?;
         for item in items {
             if !seen.insert(item.id.clone()) {
                 return Err(anyhow::anyhow!("duplicate rule id `{}`", item.id));
@@ -107,6 +116,13 @@ impl RuleRepository for FileRuleRepository {
             let mut seen = HashSet::new();
             let mut rules = self.load_keywords(&mut seen)?;
             rules.extend(self.load_patterns(&mut seen)?);
+            if rules.is_empty() {
+                let source = self.base_path.as_deref().map_or_else(
+                    || "the bundled pack".to_string(),
+                    |dir| dir.display().to_string(),
+                );
+                anyhow::bail!("no rules in {source}: supply keywords.txt or patterns.json");
+            }
             Ok::<_, anyhow::Error>(rules)
         })?;
         Ok(rules.clone())

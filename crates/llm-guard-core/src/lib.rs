@@ -1,4 +1,5 @@
 pub mod llm;
+mod privacy;
 pub mod report;
 pub mod scanner;
 

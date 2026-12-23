@@ -2,7 +2,6 @@
 /.idea/
 /.vscode/
 **/*.rs.bk
-Cargo.lock
 coverage/
 *.profraw
 *.profdata

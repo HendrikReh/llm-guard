@@ -28,17 +28,12 @@ use tracing_subscriber::EnvFilter;
     name = "llm-guard",
     author,
     version,
-    about = "Prompt Injection Firewall CLI"
+    about = "Scan prompts for signs of prompt injection"
 )]
 struct Cli {
-    /// Directory containing rule packs (keywords.txt, patterns.json)
-    #[arg(
-        long = "rules-dir",
-        value_name = "DIR",
-        default_value = "./rules",
-        global = true
-    )]
-    rules_dir: PathBuf,
+    /// Replace the bundled rules with keywords.txt and/or patterns.json from DIR.
+    #[arg(long, value_name = "DIR", global = true)]
+    rules_dir: Option<PathBuf>,
 
     /// Optional configuration file providing defaults (TOML/YAML/JSON)
     #[arg(long = "config", value_name = "FILE", global = true)]
@@ -84,7 +79,7 @@ enum Commands {
         /// Tail the specified file for changes (requires --file).
         #[arg(long)]
         tail: bool,
-        /// Augment heuristic report with LLM verdict (not yet implemented).
+        /// Send a prompt excerpt and finding metadata to an optional LLM provider.
         #[arg(long = "with-llm")]
         with_llm: bool,
         /// Override provider (e.g., openai, anthropic, gemini, noop).
@@ -635,7 +630,8 @@ mod input_limit_tests {
         let _guard = INPUT_ENV_LOCK.lock().unwrap();
         std::env::remove_var("LLM_GUARD_MAX_INPUT_BYTES");
         let cli = Cli::parse_from(["llm-guard-cli"]);
-        let resolved = resolve_max_input_bytes(&cli).expect("default should resolve");
+        let resolved =
+            resolve_max_input_bytes(cli.max_input_bytes).expect("default should resolve");
         assert_eq!(resolved, DEFAULT_MAX_INPUT_BYTES);
     }
 
@@ -644,7 +640,8 @@ mod input_limit_tests {
         let _guard = INPUT_ENV_LOCK.lock().unwrap();
         std::env::set_var("LLM_GUARD_MAX_INPUT_BYTES", "2048");
         let cli = Cli::parse_from(["llm-guard-cli"]);
-        let resolved = resolve_max_input_bytes(&cli).expect("env override should resolve");
+        let resolved =
+            resolve_max_input_bytes(cli.max_input_bytes).expect("env override should resolve");
         assert_eq!(resolved, 2048);
         std::env::remove_var("LLM_GUARD_MAX_INPUT_BYTES");
     }
@@ -654,7 +651,8 @@ mod input_limit_tests {
         let _guard = INPUT_ENV_LOCK.lock().unwrap();
         std::env::set_var("LLM_GUARD_MAX_INPUT_BYTES", "2048");
         let cli = Cli::parse_from(["llm-guard-cli", "--max-input-bytes", "4096"]);
-        let resolved = resolve_max_input_bytes(&cli).expect("cli override should resolve");
+        let resolved =
+            resolve_max_input_bytes(cli.max_input_bytes).expect("cli override should resolve");
         assert_eq!(resolved, 4096);
         std::env::remove_var("LLM_GUARD_MAX_INPUT_BYTES");
     }
@@ -664,7 +662,8 @@ mod input_limit_tests {
         let _guard = INPUT_ENV_LOCK.lock().unwrap();
         std::env::set_var("LLM_GUARD_MAX_INPUT_BYTES", "not-a-number");
         let cli = Cli::parse_from(["llm-guard-cli"]);
-        let err = resolve_max_input_bytes(&cli).expect_err("invalid env should error");
+        let err =
+            resolve_max_input_bytes(cli.max_input_bytes).expect_err("invalid env should error");
         assert!(err.to_string().contains("positive integer"));
         std::env::remove_var("LLM_GUARD_MAX_INPUT_BYTES");
     }
@@ -673,7 +672,8 @@ mod input_limit_tests {
     fn resolve_max_input_bytes_cli_zero_rejected() {
         let _guard = INPUT_ENV_LOCK.lock().unwrap();
         let cli = Cli::parse_from(["llm-guard-cli", "--max-input-bytes", "0"]);
-        let err = resolve_max_input_bytes(&cli).expect_err("zero limit should be rejected");
+        let err = resolve_max_input_bytes(cli.max_input_bytes)
+            .expect_err("zero limit should be rejected");
         assert!(err.to_string().contains("greater than zero"));
     }
 }
@@ -697,11 +697,13 @@ async fn run() -> Result<i32> {
     } else {
         env::remove_var("LLM_GUARD_DEBUG");
     }
-    let provider_profiles = ProviderProfiles::load(&cli.providers_config)?;
-    let max_input_bytes = resolve_max_input_bytes(&cli)?;
+    let rules = match &cli.rules_dir {
+        Some(dir) => FileRuleRepository::new(dir),
+        None => FileRuleRepository::bundled(),
+    };
     match cli.command.unwrap_or(Commands::ListRules { json: false }) {
         Commands::ListRules { json } => {
-            list_rules(&cli.rules_dir, json).await?;
+            list_rules(rules, cli.rules_dir.as_deref(), json).await?;
             Ok(0)
         }
         Commands::Scan {
@@ -717,8 +719,14 @@ async fn run() -> Result<i32> {
             workspace,
         } => {
             apply_config_overrides(cli.config_file.as_ref())?;
+            let max_input_bytes = resolve_max_input_bytes(cli.max_input_bytes)?;
+            let provider_profiles = if with_llm {
+                ProviderProfiles::load(&cli.providers_config)?
+            } else {
+                ProviderProfiles::default()
+            };
             scan_input(
-                &cli.rules_dir,
+                rules,
                 ScanInputOptions {
                     file: file.as_deref(),
                     json,
@@ -739,6 +747,7 @@ async fn run() -> Result<i32> {
             .await
         }
         Commands::Health { provider, dry_run } => {
+            let provider_profiles = ProviderProfiles::load(&cli.providers_config)?;
             run_health(&provider_profiles, provider.as_deref(), !dry_run).await
         }
     }
@@ -801,8 +810,8 @@ fn maybe_set_env(var: &str, value: Option<String>) {
     }
 }
 
-fn resolve_max_input_bytes(cli: &Cli) -> Result<usize> {
-    if let Some(bytes) = cli.max_input_bytes {
+fn resolve_max_input_bytes(limit: Option<usize>) -> Result<usize> {
+    if let Some(bytes) = limit {
         return ensure_positive(bytes, "--max-input-bytes CLI flag");
     }
     if let Ok(from_env) = std::env::var("LLM_GUARD_MAX_INPUT_BYTES") {
@@ -851,22 +860,19 @@ where
     String::from_utf8(buffer).context("input contains invalid UTF-8")
 }
 
-async fn list_rules(rules_dir: &Path, json: bool) -> Result<()> {
-    let repo = FileRuleRepository::new(rules_dir);
-    let mut rules = RuleRepository::load_rules(&repo)
+async fn list_rules(repo: FileRuleRepository, dir: Option<&Path>, json: bool) -> Result<()> {
+    let source = dir.map_or_else(|| "bundled rules".to_owned(), |d| d.display().to_string());
+    let mut rules = repo
+        .load_rules()
         .await
-        .with_context(|| format!("failed to load rules from {}", rules_dir.display()))?;
+        .with_context(|| format!("failed to load rules from {source}"))?;
     rules.sort_by(|a, b| a.id.cmp(&b.id));
     if json {
         println!("{}", serde_json::to_string_pretty(&rules)?);
         return Ok(());
     }
 
-    println!(
-        "{} rule(s) loaded from {}",
-        rules.len(),
-        rules_dir.display()
-    );
+    println!("{} rule(s) loaded from {source}", rules.len());
     for rule in rules {
         let kind = match rule.kind {
             RuleKind::Keyword => "keyword",
@@ -889,7 +895,7 @@ async fn list_rules(rules_dir: &Path, json: bool) -> Result<()> {
 }
 
 async fn scan_input(
-    rules_dir: &Path,
+    repo: FileRuleRepository,
     options: ScanInputOptions<'_>,
     provider_profiles: &ProviderProfiles,
 ) -> Result<i32> {
@@ -910,8 +916,9 @@ async fn scan_input(
         max_input_bytes,
     } = options;
 
-    let repo = Arc::new(FileRuleRepository::new(rules_dir));
-    let scanner = Arc::new(DefaultScanner::new(Arc::clone(&repo)));
+    // Validate the pack before waiting for stdin or an update to an empty log.
+    repo.load_rules().await?;
+    let scanner = Arc::new(DefaultScanner::new(Arc::new(repo)));
 
     let llm_client: Option<Arc<dyn LlmClient>> = if with_llm {
         let provider_hint = provider
@@ -1082,15 +1089,12 @@ async fn tail_file(
                 let verdict = client.enrich(&contents, &report).await?;
                 report.llm_verdict = Some(verdict);
             }
-            let rendered = render_report(
-                &report,
-                if json {
-                    OutputFormat::Json
-                } else {
-                    OutputFormat::Human
-                },
-            )?;
-            println!("\n=== {} ===\n{}", path.display(), rendered);
+            if json {
+                println!("{}", render_report(&report, OutputFormat::JsonLine)?);
+            } else {
+                let rendered = render_report(&report, OutputFormat::Human)?;
+                println!("\n=== {} ===\n{}", path.display(), rendered);
+            }
             last_code = exit_code_for_band(report.risk_band);
         }
 
@@ -1219,6 +1223,7 @@ fn init_tracing() {
     let env_filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,tokio=warn"));
     let _ = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
         .with_env_filter(env_filter)
         .try_init();
 }

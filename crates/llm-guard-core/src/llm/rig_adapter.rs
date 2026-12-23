@@ -22,6 +22,7 @@ struct RigCompletionConfig {
     provider_label: &'static str,
     temperature: Option<f64>,
     max_tokens: u64,
+    timeout: std::time::Duration,
     force_json_mime: bool,
 }
 
@@ -65,7 +66,9 @@ impl RigLlmClient {
         let model: Box<dyn CompletionModelDyn + Send + Sync> =
             Box::new(client.completion_model(&model_id));
 
-        Ok(Self::from_model(model, "openai", model_id, None, false))
+        Ok(Self::from_model(
+            settings, model, "openai", model_id, None, false,
+        ))
     }
 
     fn new_anthropic(settings: &LlmSettings) -> Result<Self> {
@@ -94,6 +97,7 @@ impl RigLlmClient {
             Box::new(client.completion_model(&model_id));
 
         Ok(Self::from_model(
+            settings,
             model,
             "anthropic",
             model_id,
@@ -139,6 +143,7 @@ impl RigLlmClient {
             Box::new(client.completion_model(&deployment));
 
         Ok(Self::from_model(
+            settings,
             model,
             "azure",
             deployment,
@@ -148,6 +153,7 @@ impl RigLlmClient {
     }
 
     fn from_model(
+        settings: &LlmSettings,
         model: Box<dyn CompletionModelDyn + Send + Sync>,
         provider_label: &'static str,
         model_id: String,
@@ -160,6 +166,7 @@ impl RigLlmClient {
                 provider_label,
                 temperature,
                 max_tokens: MAX_OUTPUT_TOKENS,
+                timeout: std::time::Duration::from_secs(settings.timeout_secs.unwrap_or(30)),
                 force_json_mime,
             },
             model_id,
@@ -170,14 +177,7 @@ impl RigLlmClient {
 #[async_trait]
 impl LlmClient for RigLlmClient {
     async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
-        let prompt = format!(
-            "You are validating a prompt injection scan. Respond strictly with a JSON object using keys 'label', 'rationale', and 'mitigation'.\nInput excerpt:\n{}\n\nScore: {:.1} ({:?})\nTop findings: {}\n",
-            truncate(input, 2000),
-            report.risk_score,
-            report.risk_band,
-            serde_json::to_string(&report.findings).unwrap_or_default()
-        );
-
+        let prompt = super::scan_context(input, report);
         let mut builder = self
             .model
             .completion_request(prompt.into())
@@ -210,7 +210,10 @@ impl LlmClient for RigLlmClient {
 
         let request = builder.build();
 
-        let response = match self.model.completion(request).await {
+        let completion = tokio::time::timeout(self.config.timeout, self.model.completion(request))
+            .await
+            .context("LLM completion timed out")?;
+        let response = match completion {
             Ok(response) => response,
             Err(CompletionError::ResponseError(text))
                 if text.contains("no message") && text.contains("empty") =>
@@ -427,13 +430,6 @@ fn verdict_from_choice(
     parse_verdict_json(&json_payload, provider_label, model_id)
 }
 
-fn truncate(input: &str, max_chars: usize) -> String {
-    if input.chars().count() <= max_chars {
-        return input.to_string();
-    }
-    input.chars().take(max_chars).collect::<String>() + "…"
-}
-
 fn extract_json_payload(raw: &str) -> String {
     let trimmed = raw.trim();
     if let Some(stripped) = strip_code_fence(trimmed) {
@@ -502,6 +498,7 @@ mod tests {
         let client = RigLlmClient::new_openai(&settings).expect("client should be constructed");
         assert_eq!(client.config.provider_label, "openai");
         assert_eq!(client.model_id, "gpt-test");
+        assert_eq!(client.config.timeout.as_secs(), 30);
     }
 
     #[test]
@@ -634,14 +631,6 @@ mod tests {
             parse_verdict_json("not-json", "openai", "gpt-test").expect("should fallback");
         assert_eq!(verdict.label, "unknown");
         assert!(verdict.rationale.contains("openai"));
-    }
-
-    #[test]
-    fn truncate_adds_ellipsis_when_exceeding_limit() {
-        let long = "abcdefghijklmnopqrstuvwxyz";
-        let truncated = truncate(long, 10);
-        assert!(truncated.ends_with('…'));
-        assert_eq!(truncated.chars().count(), 11);
     }
 
     #[test]

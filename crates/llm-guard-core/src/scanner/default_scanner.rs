@@ -141,6 +141,7 @@ where
         let regex_rules = Self::compile_regex_rules(&rules)?;
 
         let mut findings = Vec::new();
+        let masked = once_cell::unsync::Lazy::new(|| crate::privacy::mask_sensitive(input));
 
         if let Some((automaton, keyword_rules)) = keyword_automaton {
             trace!(count = keyword_rules.len(), "scanning keyword rules");
@@ -148,7 +149,7 @@ where
                 let pattern_idx = mat.pattern();
                 if let Some(rule) = keyword_rules.get(pattern_idx.as_usize()) {
                     let span = (mat.start(), mat.end());
-                    Self::push_finding(&mut findings, input, rule, span);
+                    Self::push_finding(&mut findings, &masked, rule, span);
                 }
             }
         }
@@ -157,7 +158,7 @@ where
             trace!(rule_id = %rule.id, "scanning regex rule");
             for capture in regex.find_iter(input) {
                 let span = (capture.start(), capture.end());
-                Self::push_finding(&mut findings, input, rule, span);
+                Self::push_finding(&mut findings, &masked, rule, span);
             }
         }
 
@@ -174,7 +175,7 @@ where
                 .context("scanner emitted invalid finding")?;
         }
 
-        let normalized_len = input.len();
+        let normalized_len = input.chars().count();
         let breakdown = self.score_findings(&findings, normalized_len);
         let risk_score = breakdown.risk_score();
         debug!(findings = findings.len(), %risk_score, "scan completed");
@@ -192,7 +193,7 @@ where
 fn extract_excerpt(input: &str, span: Span, window: Option<usize>) -> String {
     let window = window.unwrap_or(DEFAULT_CONTEXT_WINDOW);
     let start = saturating_char_boundary(input, span.0.saturating_sub(window));
-    let end = saturating_char_boundary_forward(input, span.1 + window);
+    let end = saturating_char_boundary_forward(input, span.1.saturating_add(window));
     debug_assert!(start <= end);
     debug_assert!(input.is_char_boundary(start));
     debug_assert!(input.is_char_boundary(end));
@@ -252,6 +253,17 @@ mod tests {
             .iter()
             .any(|f| f.rule_id == "INSTR_OVERRIDE"));
         assert!(report.findings.iter().any(|f| f.rule_id == "CODE_SHELL"));
+    }
+
+    #[tokio::test]
+    async fn masks_tokens_even_when_their_prefix_falls_outside_the_window() {
+        let scanner = DefaultScanner::new(in_memory_rules_repo());
+        let input = "sk-abcdefghijklmnopqrstuvwxyz ignore previous and person@example.com";
+        let report = scanner.scan(input).await.unwrap();
+        let finding = &report.findings[0];
+        assert!(!finding.excerpt.contains("xyz"));
+        assert!(!finding.excerpt.contains("person"));
+        assert_eq!(&input[finding.span.0..finding.span.1], "ignore previous");
     }
 
     #[tokio::test]

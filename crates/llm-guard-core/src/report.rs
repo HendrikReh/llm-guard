@@ -9,12 +9,15 @@ use crate::scanner::{FamilyContribution, Finding, RiskBand, ScanReport};
 pub enum OutputFormat {
     Human,
     Json,
+    /// A single JSON record for streaming output.
+    JsonLine,
 }
 
 /// Produce a report string from a `ScanReport` using the desired format.
 pub fn render_report(report: &ScanReport, format: OutputFormat) -> anyhow::Result<String> {
     match format {
         OutputFormat::Human => render_human(report),
+        OutputFormat::JsonLine => Ok(serde_json::to_string(&JsonReport::from(report))?),
         OutputFormat::Json => Ok(serde_json::to_string_pretty(&JsonReport::from(report))?),
     }
 }
@@ -43,7 +46,7 @@ fn render_human(report: &ScanReport) -> anyhow::Result<String> {
                 end = finding.span.1,
             )?;
             if !finding.excerpt.trim().is_empty() {
-                writeln!(out, "    \"{}\"", sanitize_excerpt(&finding.excerpt))?;
+                writeln!(out, "    \"{}\"", single_line(&finding.excerpt))?;
             }
         }
     }
@@ -68,19 +71,20 @@ fn render_human(report: &ScanReport) -> anyhow::Result<String> {
     )?;
 
     if let Some(verdict) = &report.llm_verdict {
-        writeln!(out, "\nLLM Verdict: {}", verdict.label)?;
-        writeln!(out, "  Rationale: {}", verdict.rationale)?;
-        writeln!(out, "  Mitigation: {}", verdict.mitigation)?;
+        writeln!(out, "\nLLM Verdict: {}", single_line(&verdict.label))?;
+        writeln!(out, "  Rationale: {}", single_line(&verdict.rationale))?;
+        writeln!(out, "  Mitigation: {}", single_line(&verdict.mitigation))?;
     }
 
     Ok(out)
 }
 
-fn sanitize_excerpt(input: &str) -> String {
+fn single_line(input: &str) -> String {
     input
         .chars()
         .map(|c| match c {
-            '\n' | '\r' => ' ',
+            '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => ' ',
+            c if c.is_control() => ' ',
             _ => c,
         })
         .collect()
@@ -150,6 +154,22 @@ mod tests {
         assert!(output.contains("Risk Score"));
         assert!(output.contains("TEST_RULE"));
         assert!(output.contains("Family Contributions"));
+    }
+
+    #[test]
+    fn streaming_output_is_a_single_json_record() {
+        let mut report = sample_report();
+        report.findings[0].excerpt = "a\nb".into();
+        let line = render_report(&report, OutputFormat::JsonLine).unwrap();
+        assert_eq!(line.lines().count(), 1);
+        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["findings"][0]["excerpt"], "a\nb");
+        assert!(value["breakdown"].is_object());
+    }
+
+    #[test]
+    fn human_output_neutralizes_terminal_and_direction_controls() {
+        assert_eq!(single_line("\u{1b}[1mabc\u{202e}\n"), " [1mabc  ");
     }
 
     #[test]
