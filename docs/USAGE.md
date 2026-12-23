@@ -77,7 +77,7 @@ llm-guard-cli health --provider noop --dry-run
 llm-guard-cli scan --file examples/prompt_safe.txt --with-llm --provider noop --json
 ```
 
-For live calls, select `openai`, `anthropic`, `azure` or `gemini`. Choose a model available to your account. Set `LLM_GUARD_API_KEY` through your environment or secret manager. Only run provider commands from a trusted directory. Inspect the active configuration and endpoint before supplying a key.
+For live calls, specify a configured profile name or a provider ID. Supported providers are `openai`, `anthropic`, `gemini`, `azure`, `openrouter`, `ollama`, `omlx` and `hermes`. See the [provider table and setup instructions](INSPECTOR.md#configure-the-same-profiles-in-yaml) for endpoints, authentication and local models. Use a trusted directory and inspect the active destination before supplying credentials.
 
 ```sh
 # Validate a configured provider without sending a prompt.
@@ -87,11 +87,11 @@ llm-guard-cli health --provider openai --dry-run
 llm-guard-cli scan --file examples/prompt_safe.txt --with-llm --provider openai
 ```
 
-`health` without `--dry-run` makes a live call for each selected provider. Specify `--provider` to check just one. When a shared environment key would be used in a multi-profile live check, the CLI requires a single provider. Otherwise, health checks use configured profiles or the provider environment variable.
+`health` without `--dry-run` calls the requested profile, then uses `default_provider` if no profile was requested. If neither is set, it checks all profiles in the file or the provider environment variable when no profiles exist. Specify `--provider` to check just one. Live multi-profile checks reject a shared endpoint or use of a shared fallback key.
 
 ### Configuration
 
-For `scan`, explicit provider flags take precedence over `LLM_GUARD_*` variables. An explicit `--config` file fills unset variables from its `llm` section, then the selected provider profile fills remaining defaults. The default provider is OpenAI. `health` reads the profiles directly and corresponding profile values can override environment settings for that check.
+For `scan`, provider selection uses `--provider`, then `LLM_GUARD_PROVIDER`, then the YAML `default_provider`, then OpenAI. Model and endpoint flags override environment values, which override profile settings. The `llm` section of an explicit `--config` file fills unset environment options. Profile credentials take precedence over a generic key. Only an explicit `--with-llm` requests a verdict.
 
 | Environment variable | CLI option or use |
 | --- | --- |
@@ -103,9 +103,9 @@ For `scan`, explicit provider flags take precedence over `LLM_GUARD_*` variables
 | `LLM_GUARD_PROJECT`, `LLM_GUARD_WORKSPACE` | `--project`, `--workspace` setting values |
 | `LLM_GUARD_API_VERSION` | Provider-specific API version when supported |
 | `LLM_GUARD_TIMEOUT_SECS` | Request timeout in seconds, default 30 |
-| `LLM_GUARD_MAX_RETRIES` | Retry limit for the standalone HTTP clients, including Gemini. The CLI’s Rig adapters do not use this setting. |
+| `LLM_GUARD_MAX_RETRIES` | Retry limit for the standalone HTTP clients, including Gemini, OpenRouter, Ollama, oMLX and Hermes. The CLI’s Rig adapters do not use this setting. |
 
-See the [example YAML](../llm_providers.example.yaml). The CLI reads `llm_providers.yaml` from its working directory for live and simulated provider operations. Use `--providers-config FILE` to select a different file. Legacy `api_key` fields are literal values. The CLI does not expand environment variable names stored in YAML. Leave these fields out and set the key via the environment.
+The CLI and desktop app read `llm_providers.yaml` from the working directory. Pass `--providers-config FILE` to select another file. Prefer `api_key_env` to reference a provider-specific secret. `api_key` stores a literal key in plaintext. Local presets ignore `LLM_GUARD_API_KEY` to keep unrelated credentials away from local servers. See the [complete YAML example](../llm_providers.example.yaml).
 
 ### Troubleshooting
 

@@ -1,4 +1,5 @@
 /target/
+/inspector/target/
 /.idea/
 /.vscode/
 **/*.rs.bk

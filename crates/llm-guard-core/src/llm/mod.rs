@@ -2,6 +2,7 @@ mod anthropic;
 mod azure;
 mod gemini;
 mod openai;
+mod profiles;
 mod rig_adapter;
 mod settings;
 
@@ -14,6 +15,7 @@ pub use anthropic::AnthropicClient;
 pub use azure::AzureOpenAiClient;
 pub use gemini::GeminiClient;
 pub use openai::OpenAiClient;
+pub use profiles::{ProviderProfile, ProviderProfiles};
 pub use settings::LlmSettings;
 
 /// Client abstraction for invoking large language models to enrich scan results.
@@ -40,7 +42,14 @@ impl LlmClient for NoopLlmClient {
 
 pub fn build_client(settings: &LlmSettings) -> Result<Box<dyn LlmClient>> {
     let kind = ProviderKind::from_provider(settings.provider.trim())?;
+    if let Some(endpoint) = &settings.endpoint {
+        profiles::validate_endpoint(endpoint)?;
+    }
     match kind {
+        ProviderKind::OpenRouter
+        | ProviderKind::Ollama
+        | ProviderKind::Omlx
+        | ProviderKind::Hermes => Ok(Box::new(OpenAiClient::new(settings)?)),
         ProviderKind::Noop => Ok(Box::new(NoopLlmClient)),
         ProviderKind::Gemini => {
             // Use standalone Gemini client to avoid rig deserialization issues
@@ -57,6 +66,10 @@ pub fn build_client(settings: &LlmSettings) -> Result<Box<dyn LlmClient>> {
 pub enum ProviderKind {
     Noop,
     OpenAi,
+    OpenRouter,
+    Ollama,
+    Omlx,
+    Hermes,
     Azure,
     Anthropic,
     Gemini,
@@ -64,10 +77,31 @@ pub enum ProviderKind {
 }
 
 impl ProviderKind {
+    pub fn key_optional(self) -> bool {
+        matches!(self, Self::Noop | Self::Ollama | Self::Omlx | Self::Hermes)
+    }
+
+    pub fn default_endpoint(self) -> Option<&'static str> {
+        Some(match self {
+            Self::OpenRouter => "https://openrouter.ai/api/v1",
+            Self::Ollama => "http://127.0.0.1:11434/v1",
+            Self::Omlx => "http://127.0.0.1:8000/v1",
+            Self::Hermes => "http://127.0.0.1:8642/v1",
+            Self::OpenAi => "https://api.openai.com/v1",
+            Self::Anthropic => "https://api.anthropic.com",
+            Self::Gemini => "https://generativelanguage.googleapis.com",
+            _ => return None,
+        })
+    }
+
     pub fn from_provider(name: &str) -> Result<Self> {
         match name.to_ascii_lowercase().as_str() {
             "noop" => Ok(ProviderKind::Noop),
             "openai" | "open-ai" => Ok(ProviderKind::OpenAi),
+            "openrouter" | "open-router" => Ok(Self::OpenRouter),
+            "ollama" => Ok(Self::Ollama),
+            "omlx" | "olmx" => Ok(Self::Omlx),
+            "hermes" | "hermes-agent" => Ok(Self::Hermes),
             "azure" | "azure-openai" => Ok(ProviderKind::Azure),
             "anthropic" | "claude" => Ok(ProviderKind::Anthropic),
             "gemini" | "google" | "google-gemini" => Ok(ProviderKind::Gemini),

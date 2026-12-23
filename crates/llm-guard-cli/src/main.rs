@@ -1,6 +1,4 @@
-use std::collections::HashMap;
 use std::env;
-use std::fs as stdfs;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::Arc;
@@ -9,12 +7,11 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use config::Config;
+use llm_guard_core::llm::ProviderProfiles;
 use llm_guard_core::{
-    build_client, render_report, DefaultScanner, FileRuleRepository, LlmClient, LlmSettings,
-    OutputFormat, RiskBand, RiskThresholds, RuleKind, RuleRepository, ScanReport, Scanner,
-    ScoreBreakdown,
+    build_client, render_report, DefaultScanner, FileRuleRepository, LlmClient, OutputFormat,
+    RiskBand, RiskThresholds, RuleKind, RuleRepository, ScanReport, Scanner, ScoreBreakdown,
 };
-use serde::Deserialize;
 use tokio::{
     fs,
     io::{self, AsyncRead, AsyncReadExt},
@@ -82,7 +79,7 @@ enum Commands {
         /// Send a prompt excerpt and finding metadata to an optional LLM provider.
         #[arg(long = "with-llm")]
         with_llm: bool,
-        /// Override provider (e.g., openai, anthropic, gemini, noop).
+        /// Select a configured profile or provider (e.g. openrouter, ollama, omlx, hermes).
         #[arg(long)]
         provider: Option<String>,
         /// Override model identifier for the selected provider.
@@ -130,285 +127,8 @@ struct ScanInputOptions<'a> {
     max_input_bytes: usize,
 }
 
-#[derive(Debug, Deserialize, Clone)]
-struct ProviderProfile {
-    name: String,
-    #[serde(default)]
-    api_key: Option<String>,
-    #[serde(default)]
-    endpoint: Option<String>,
-    #[serde(default)]
-    model: Option<String>,
-    #[serde(default)]
-    deployment: Option<String>,
-    #[serde(default)]
-    project: Option<String>,
-    #[serde(default)]
-    workspace: Option<String>,
-    #[serde(default)]
-    timeout_secs: Option<u64>,
-    #[serde(default)]
-    max_retries: Option<u32>,
-    #[serde(default)]
-    api_version: Option<String>,
-}
-
-#[derive(Debug, Default)]
-struct ProviderProfiles {
-    entries: HashMap<String, ProviderProfile>,
-}
-
-/// Default maximum input size in bytes (~1 MiB) for scan operations.
+/// Default maximum input size in bytes.
 const DEFAULT_MAX_INPUT_BYTES: usize = 1_000_000;
-
-impl ProviderProfiles {
-    fn load(path: &Path) -> Result<Self> {
-        if !path.exists() {
-            return Ok(Self::default());
-        }
-
-        let contents = stdfs::read_to_string(path).with_context(|| {
-            format!(
-                "failed to read provider configuration from {}",
-                path.display()
-            )
-        })?;
-
-        if contents.trim().is_empty() {
-            return Ok(Self::default());
-        }
-
-        // Support either a top-level `providers` key or a bare list of profiles.
-        #[derive(Deserialize)]
-        struct ProviderConfigWrapper {
-            providers: Vec<ProviderProfile>,
-        }
-
-        let profiles = match serde_yaml::from_str::<ProviderConfigWrapper>(&contents) {
-            Ok(wrapper) => wrapper.providers,
-            Err(_) => serde_yaml::from_str::<Vec<ProviderProfile>>(&contents)
-                .with_context(|| "invalid provider configuration structure")?,
-        };
-
-        let mut entries = HashMap::new();
-        for profile in profiles {
-            entries.insert(profile.name.to_ascii_lowercase(), profile);
-        }
-
-        Ok(Self { entries })
-    }
-
-    fn prime_env(&self, provider: &str) {
-        if let Some(profile) = self.get(provider) {
-            maybe_set_env("LLM_GUARD_PROVIDER", Some(profile.name.clone()));
-            maybe_set_env("LLM_GUARD_API_KEY", profile.api_key.clone());
-            maybe_set_env("LLM_GUARD_ENDPOINT", profile.endpoint.clone());
-            maybe_set_env("LLM_GUARD_MODEL", profile.model.clone());
-            maybe_set_env("LLM_GUARD_DEPLOYMENT", profile.deployment.clone());
-            maybe_set_env("LLM_GUARD_PROJECT", profile.project.clone());
-            maybe_set_env("LLM_GUARD_WORKSPACE", profile.workspace.clone());
-            maybe_set_env(
-                "LLM_GUARD_TIMEOUT_SECS",
-                profile.timeout_secs.map(|timeout| timeout.to_string()),
-            );
-            maybe_set_env(
-                "LLM_GUARD_MAX_RETRIES",
-                profile.max_retries.map(|retries| retries.to_string()),
-            );
-            maybe_set_env("LLM_GUARD_API_VERSION", profile.api_version.clone());
-        }
-    }
-
-    fn apply_defaults(&self, provider: &str, settings: &mut LlmSettings) {
-        if let Some(profile) = self.get(provider) {
-            if settings.model.is_none() {
-                settings.model = profile.model.clone();
-            }
-            if settings.deployment.is_none() {
-                settings.deployment = profile.deployment.clone();
-            }
-            if settings.project.is_none() {
-                settings.project = profile.project.clone();
-            }
-            if settings.workspace.is_none() {
-                settings.workspace = profile.workspace.clone();
-            }
-            if settings.timeout_secs.is_none() && std::env::var("LLM_GUARD_TIMEOUT_SECS").is_err() {
-                settings.timeout_secs = profile.timeout_secs;
-            }
-            if let Some(retries) = profile.max_retries {
-                if std::env::var("LLM_GUARD_MAX_RETRIES").is_err() {
-                    settings.max_retries = retries;
-                }
-            }
-            if settings.api_version.is_none() && std::env::var("LLM_GUARD_API_VERSION").is_err() {
-                settings.api_version = profile.api_version.clone();
-            }
-        }
-    }
-
-    fn get(&self, provider: &str) -> Option<&ProviderProfile> {
-        self.entries.get(&provider.to_ascii_lowercase())
-    }
-
-    fn names(&self) -> Vec<String> {
-        self.entries
-            .values()
-            .map(|profile| profile.name.clone())
-            .collect()
-    }
-
-    fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-}
-
-struct EnvGuard {
-    snapshot: Vec<(String, Option<String>)>,
-}
-
-impl EnvGuard {
-    fn new() -> Self {
-        Self {
-            snapshot: Vec::new(),
-        }
-    }
-
-    fn set(&mut self, key: &str, value: &str) {
-        if !self.snapshot.iter().any(|(k, _)| k == key) {
-            self.snapshot.push((key.to_string(), env::var(key).ok()));
-        }
-        env::set_var(key, value);
-    }
-
-    fn maybe_set(&mut self, key: &str, value: Option<&str>) {
-        if let Some(val) = value {
-            self.set(key, val);
-        }
-    }
-}
-
-impl Drop for EnvGuard {
-    fn drop(&mut self) {
-        for (key, previous) in self.snapshot.drain(..).rev() {
-            if let Some(value) = previous {
-                env::set_var(&key, value);
-            } else {
-                env::remove_var(&key);
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod provider_config_tests {
-    use super::*;
-    use once_cell::sync::Lazy;
-    use std::collections::HashMap;
-    use std::env;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
-
-    fn reset_vars() {
-        env::remove_var("LLM_GUARD_PROVIDER");
-        env::remove_var("LLM_GUARD_API_KEY");
-        env::remove_var("LLM_GUARD_ENDPOINT");
-        env::remove_var("LLM_GUARD_MODEL");
-        env::remove_var("LLM_GUARD_DEPLOYMENT");
-        env::remove_var("LLM_GUARD_PROJECT");
-        env::remove_var("LLM_GUARD_WORKSPACE");
-        env::remove_var("LLM_GUARD_TIMEOUT_SECS");
-        env::remove_var("LLM_GUARD_MAX_RETRIES");
-        env::remove_var("LLM_GUARD_API_VERSION");
-    }
-
-    #[test]
-    fn prime_env_sets_missing_values() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        reset_vars();
-
-        let profile = ProviderProfile {
-            name: "azure".into(),
-            api_key: Some("azure-key".into()),
-            endpoint: Some("https://example.azure.com".into()),
-            model: Some("gpt-4o".into()),
-            deployment: Some("security-deployment".into()),
-            project: Some("proj".into()),
-            workspace: Some("ws".into()),
-            timeout_secs: Some(45),
-            max_retries: Some(5),
-            api_version: Some("2024-02-01".into()),
-        };
-
-        let mut entries = HashMap::new();
-        entries.insert("azure".into(), profile);
-        let profiles = ProviderProfiles { entries };
-
-        profiles.prime_env("azure");
-
-        assert_eq!(env::var("LLM_GUARD_PROVIDER").unwrap(), "azure");
-        assert_eq!(env::var("LLM_GUARD_API_KEY").unwrap(), "azure-key");
-        assert_eq!(
-            env::var("LLM_GUARD_ENDPOINT").unwrap(),
-            "https://example.azure.com"
-        );
-        assert_eq!(
-            env::var("LLM_GUARD_DEPLOYMENT").unwrap(),
-            "security-deployment"
-        );
-        assert_eq!(env::var("LLM_GUARD_TIMEOUT_SECS").unwrap(), "45");
-        assert_eq!(env::var("LLM_GUARD_MAX_RETRIES").unwrap(), "5");
-        assert_eq!(env::var("LLM_GUARD_API_VERSION").unwrap(), "2024-02-01");
-        reset_vars();
-    }
-
-    #[test]
-    fn apply_defaults_populates_missing_fields() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        reset_vars();
-
-        let profile = ProviderProfile {
-            name: "azure".into(),
-            api_key: Some("azure-key".into()),
-            endpoint: Some("https://example.azure.com".into()),
-            model: Some("gpt-4o".into()),
-            deployment: Some("security-deployment".into()),
-            project: Some("proj".into()),
-            workspace: Some("ws".into()),
-            timeout_secs: Some(60),
-            max_retries: Some(4),
-            api_version: Some("2024-02-01".into()),
-        };
-
-        let mut entries = HashMap::new();
-        entries.insert("azure".into(), profile.clone());
-        let profiles = ProviderProfiles { entries };
-
-        let mut settings = LlmSettings {
-            provider: "azure".into(),
-            api_key: "azure-key".into(),
-            endpoint: profile.endpoint.clone(),
-            model: None,
-            deployment: None,
-            project: None,
-            workspace: None,
-            timeout_secs: None,
-            max_retries: 2,
-            api_version: None,
-        };
-
-        profiles.apply_defaults("azure", &mut settings);
-
-        assert_eq!(settings.model.as_deref(), Some("gpt-4o"));
-        assert_eq!(settings.deployment.as_deref(), Some("security-deployment"));
-        assert_eq!(settings.project.as_deref(), Some("proj"));
-        assert_eq!(settings.workspace.as_deref(), Some("ws"));
-        assert_eq!(settings.timeout_secs, Some(60));
-        assert_eq!(settings.max_retries, 4);
-        assert_eq!(settings.api_version.as_deref(), Some("2024-02-01"));
-    }
-}
 
 #[cfg(test)]
 mod tail_tests {
@@ -880,44 +600,22 @@ async fn scan_input(
     let scanner = DefaultScanner::new(Arc::new(repo)).prepare().await?;
 
     let llm_client: Option<Arc<dyn LlmClient>> = if with_llm {
-        let provider_hint = provider
-            .map(|s| s.to_string())
-            .or_else(|| std::env::var("LLM_GUARD_PROVIDER").ok())
-            .unwrap_or_else(|| "openai".to_string());
-        provider_profiles.prime_env(&provider_hint);
-
-        let mut guard = EnvGuard::new();
-        guard.set("LLM_GUARD_PROVIDER", &provider_hint);
-        let mut settings = LlmSettings::from_env()?;
-        drop(guard);
-        let provider_for_defaults = settings.provider.clone();
-        provider_profiles.apply_defaults(&provider_for_defaults, &mut settings);
-        if let Some(model_override) = model {
-            settings.model = Some(model_override.to_string());
-        }
-        if let Some(endpoint_override) = endpoint {
-            settings.endpoint = Some(endpoint_override.to_string());
-        }
-        if let Some(deployment_override) = deployment {
-            settings.deployment = Some(deployment_override.to_string());
-        }
-        if settings.deployment.is_none() {
-            settings.deployment = std::env::var("LLM_GUARD_DEPLOYMENT").ok();
-        }
-        if let Some(project_override) = project {
-            settings.project = Some(project_override.to_string());
-        }
-        if settings.project.is_none() {
-            settings.project = std::env::var("LLM_GUARD_PROJECT").ok();
-        }
-        if let Some(workspace_override) = workspace {
-            settings.workspace = Some(workspace_override.to_string());
-        }
-        if settings.workspace.is_none() {
-            settings.workspace = std::env::var("LLM_GUARD_WORKSPACE").ok();
-        }
-        if let Ok(api_version) = std::env::var("LLM_GUARD_API_VERSION") {
-            settings.api_version = Some(api_version);
+        let env_provider = env::var("LLM_GUARD_PROVIDER").ok();
+        let name = provider
+            .or(env_provider.as_deref())
+            .or(provider_profiles.default_provider.as_deref())
+            .unwrap_or("openai");
+        let mut settings = provider_profiles.profile(name).cli_settings()?;
+        for (target, value) in [
+            (&mut settings.model, model),
+            (&mut settings.endpoint, endpoint),
+            (&mut settings.deployment, deployment),
+            (&mut settings.project, project),
+            (&mut settings.workspace, workspace),
+        ] {
+            if let Some(value) = value {
+                *target = Some(value.to_owned());
+            }
         }
         let client = build_client(&settings)?;
         Some(client.into())
@@ -1056,8 +754,10 @@ async fn run_health(
         } else {
             vec![filter.to_string()]
         }
-    } else if !profiles.is_empty() {
-        profiles.names()
+    } else if let Some(name) = &profiles.default_provider {
+        vec![name.clone()]
+    } else if !profiles.providers.is_empty() {
+        profiles.providers.iter().map(|p| p.name.clone()).collect()
     } else if let Ok(env_provider) = env::var("LLM_GUARD_PROVIDER") {
         vec![env_provider]
     } else {
@@ -1067,13 +767,17 @@ async fn run_health(
     targets.sort();
     targets.dedup();
 
+    if perform_call && targets.len() > 1 && env::var("LLM_GUARD_ENDPOINT").is_ok() {
+        bail!("select one --provider for a live health check with LLM_GUARD_ENDPOINT");
+    }
+
     if perform_call && targets.len() > 1 && env::var("LLM_GUARD_API_KEY").is_ok() {
         let uses_shared_key = targets.iter().any(|name| {
-            !name.eq_ignore_ascii_case("noop")
-                && profiles
-                    .get(name)
-                    .and_then(|profile| profile.api_key.as_ref())
-                    .is_none()
+            let profile = profiles.profile(name);
+            profile.api_key_env.is_none()
+                && profile.api_key.is_none()
+                && llm_guard_core::llm::ProviderKind::from_provider(profile.provider_name())
+                    .is_ok_and(|kind| !kind.key_optional())
         });
         if uses_shared_key {
             bail!("select one --provider for a live health check with LLM_GUARD_API_KEY");
@@ -1100,35 +804,7 @@ async fn check_provider(
     provider: &str,
     perform_call: bool,
 ) -> Result<()> {
-    let profile_snapshot = profiles.get(provider).cloned();
-    let canonical_provider = profile_snapshot
-        .as_ref()
-        .map(|p| p.name.clone())
-        .unwrap_or_else(|| provider.to_string());
-
-    let mut guard = EnvGuard::new();
-    guard.set("LLM_GUARD_PROVIDER", &canonical_provider);
-    if let Some(profile) = profile_snapshot.as_ref() {
-        guard.maybe_set("LLM_GUARD_API_KEY", profile.api_key.as_deref());
-        guard.maybe_set("LLM_GUARD_ENDPOINT", profile.endpoint.as_deref());
-        guard.maybe_set("LLM_GUARD_MODEL", profile.model.as_deref());
-        guard.maybe_set("LLM_GUARD_DEPLOYMENT", profile.deployment.as_deref());
-        guard.maybe_set("LLM_GUARD_PROJECT", profile.project.as_deref());
-        guard.maybe_set("LLM_GUARD_WORKSPACE", profile.workspace.as_deref());
-        if let Some(timeout) = profile.timeout_secs {
-            guard.set("LLM_GUARD_TIMEOUT_SECS", &timeout.to_string());
-        }
-        if let Some(retries) = profile.max_retries {
-            guard.set("LLM_GUARD_MAX_RETRIES", &retries.to_string());
-        }
-        guard.maybe_set("LLM_GUARD_API_VERSION", profile.api_version.as_deref());
-    }
-
-    let mut settings = LlmSettings::from_env()?;
-    let provider_for_defaults = settings.provider.clone();
-    profiles.apply_defaults(&provider_for_defaults, &mut settings);
-    drop(guard);
-
+    let settings = profiles.profile(provider).cli_settings()?;
     let client = build_client(&settings)?;
     if perform_call {
         let report = dummy_report();

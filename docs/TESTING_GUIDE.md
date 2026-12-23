@@ -188,7 +188,7 @@ cargo cov               # Generate coverage report
   - Configuration parsing and validation
   - Provider selection and defaults
 - **CLI Utilities:**
-  - Provider profile priming (`llm_providers.yaml`)
+  - Named provider profiles, YAML round trips and credential isolation (`llm_providers.yaml`)
   - Tail file watcher behavior
   - Environment override precedence
 
@@ -967,3 +967,7 @@ When contributing code:
 4. ✅ Run `cargo test` before committing
 5. ✅ Ensure `cargo clippy` passes
 6. ✅ Update this document if adding new test categories
+
+## Desktop Inspector
+
+The native crate has a separate lockfile. Run `cargo test --locked --manifest-path inspector/Cargo.toml` and `cargo clippy --locked --manifest-path inspector/Cargo.toml --all-targets -- -D warnings`. GPUI tests use temporary profiles and headless windows. The core suite checks compatible chat endpoints with loopback servers. No provider keys are needed for these tests.

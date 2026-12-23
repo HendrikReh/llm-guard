@@ -1,0 +1,660 @@
+use super::Inspector;
+use anyhow::{Context as _, Result};
+use gpui_kit::{
+    component::{
+        button::{Button, ButtonVariants},
+        h_flex,
+        input::{Input, InputState},
+        v_flex, ActiveTheme, Disableable, Selectable, Sizable,
+    },
+    div,
+    prelude::*,
+    px, App, Context, Div, Entity, FontWeight, Window,
+};
+use llm_guard_core::{
+    build_client,
+    llm::{ProviderKind, ProviderProfile, ProviderProfiles},
+    LlmVerdict, ScanReport,
+};
+use std::path::PathBuf;
+
+const PRESETS: &[(&str, &str, &str, &str)] = &[
+    ("Ollama", "ollama", "llama3.2", ""),
+    ("oMLX", "omlx", "", ""),
+    ("Hermes", "hermes", "hermes-agent", ""),
+    (
+        "OpenRouter",
+        "openrouter",
+        "openai/gpt-4o-mini",
+        "OPENROUTER_API_KEY",
+    ),
+    ("OpenAI", "openai", "gpt-4o-mini", "OPENAI_API_KEY"),
+    (
+        "Anthropic",
+        "anthropic",
+        "claude-haiku-4-5",
+        "ANTHROPIC_API_KEY",
+    ),
+    ("Gemini", "gemini", "gemini-2.5-flash", "GEMINI_API_KEY"),
+    ("Azure", "azure", "", "AZURE_OPENAI_API_KEY"),
+    ("Noop", "noop", "", ""),
+];
+
+fn preset(index: usize) -> ProviderProfile {
+    let (_, name, model, key) = PRESETS[index];
+    ProviderProfile {
+        name: name.into(),
+        provider: Some(name.into()),
+        model: (!model.is_empty()).then(|| model.into()),
+        api_key_env: (!key.is_empty()).then(|| key.into()),
+        endpoint: ProviderKind::from_provider(name)
+            .unwrap()
+            .default_endpoint()
+            .map(String::from),
+        ..Default::default()
+    }
+}
+
+const LABELS: [&str; 12] = [
+    "Profile name",
+    "Provider",
+    "Model",
+    "Base URL",
+    "API key variable",
+    "API key (plaintext in YAML)",
+    "Timeout (seconds)",
+    "Max retries",
+    "Deployment",
+    "API version",
+    "Project",
+    "Workspace",
+];
+
+struct Form {
+    index: Option<usize>,
+    fields: Vec<Entity<InputState>>,
+}
+
+impl Form {
+    fn new(
+        index: Option<usize>,
+        profile: &ProviderProfile,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let values = [
+            Some(profile.name.clone()),
+            Some(profile.provider_name().to_owned()),
+            profile.model.clone(),
+            profile.endpoint.clone(),
+            profile.api_key_env.clone(),
+            profile.api_key.clone(),
+            profile.timeout_secs.map(|n| n.to_string()),
+            profile.max_retries.map(|n| n.to_string()),
+            profile.deployment.clone(),
+            profile.api_version.clone(),
+            profile.project.clone(),
+            profile.workspace.clone(),
+        ];
+        let fields = values
+            .into_iter()
+            .enumerate()
+            .map(|(i, value)| {
+                let placeholder = match i {
+                    2 => "Server model ID",
+                    3 => "Provider default",
+                    4 => "Environment variable",
+                    5 => "Optional",
+                    6 => "30",
+                    7 => "2",
+                    _ => "",
+                };
+                cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .masked(i == 5)
+                        .placeholder(placeholder)
+                        .default_value(value.unwrap_or_default())
+                })
+            })
+            .collect();
+        Self { index, fields }
+    }
+
+    fn read(&self, cx: &App) -> Result<ProviderProfile> {
+        let value = |i: usize| {
+            let input = self.fields[i].read(cx).value();
+            let text = input.trim();
+            (!text.is_empty()).then(|| text.to_owned())
+        };
+        let profile = ProviderProfile {
+            name: value(0).context("Enter a profile name.")?,
+            provider: Some(value(1).context("Enter a provider ID.")?),
+            model: value(2),
+            endpoint: value(3),
+            api_key_env: value(4),
+            api_key: value(5),
+            timeout_secs: value(6)
+                .map(|v| v.parse())
+                .transpose()
+                .context("Enter a positive timeout in seconds.")?,
+            max_retries: value(7)
+                .map(|v| v.parse())
+                .transpose()
+                .context("Retries must be a nonnegative integer.")?,
+            deployment: value(8),
+            api_version: value(9),
+            project: value(10),
+            workspace: value(11),
+        };
+        profile.validate()?;
+        Ok(profile)
+    }
+
+    fn controls(&self, cx: &App) -> Div {
+        v_flex()
+            .gap_3()
+            .children(self.fields.chunks(2).enumerate().map(|(row, pair)| {
+                h_flex()
+                    .gap_4()
+                    .children(pair.iter().enumerate().map(|(column, field)| {
+                        let label = LABELS[row * 2 + column];
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(label),
+                            )
+                            .child(Input::new(field).aria_label(label).w_full())
+                    }))
+            }))
+    }
+}
+
+pub struct Providers {
+    path: PathBuf,
+    profiles: ProviderProfiles,
+    form: Form,
+    status: String,
+    confirm_delete: bool,
+    pub open: bool,
+    generation: u64,
+    busy: bool,
+    verdict: Option<LlmVerdict>,
+}
+
+impl Providers {
+    pub fn new(path: PathBuf, window: &mut Window, cx: &mut App) -> Self {
+        let (profiles, status) = match ProviderProfiles::load(&path) {
+            Ok(p) => (p, String::new()),
+            Err(e) => (ProviderProfiles::default(), e.to_string()),
+        };
+        let index = profiles
+            .default_provider
+            .as_deref()
+            .and_then(|name| {
+                profiles
+                    .providers
+                    .iter()
+                    .position(|p| p.name.eq_ignore_ascii_case(name))
+            })
+            .or_else(|| (!profiles.providers.is_empty()).then_some(0));
+        let profile = index
+            .map(|i| profiles.providers[i].clone())
+            .unwrap_or_else(|| preset(0));
+        let form = Form::new(index, &profile, window, cx);
+        Self {
+            path,
+            profiles,
+            form,
+            status,
+            confirm_delete: false,
+            open: false,
+            generation: 0,
+            busy: false,
+            verdict: None,
+        }
+    }
+
+    pub fn invalidate(&mut self) {
+        self.generation += 1;
+        self.busy = false;
+        self.verdict = None;
+    }
+
+    fn edit(
+        &mut self,
+        index: Option<usize>,
+        profile: &ProviderProfile,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.form = Form::new(index, profile, window, cx);
+        self.confirm_delete = false;
+        self.status.clear();
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut App) -> Result<()> {
+        let profile = self.form.read(cx)?;
+        let mut next = self.profiles.clone();
+        let index = self.form.index.unwrap_or(next.providers.len());
+        if self.form.index.is_some() {
+            next.providers[index] = profile.clone();
+        } else {
+            next.providers.push(profile.clone());
+        }
+        next.default_provider = Some(profile.name.clone());
+        next.save(&self.path, &self.profiles)?;
+        self.profiles = next;
+        self.edit(Some(index), &profile, window, cx);
+        self.invalidate();
+        self.status = format!("Saved. Active profile is {}.", profile.name);
+        Ok(())
+    }
+
+    fn delete(&mut self, window: &mut Window, cx: &mut App) -> Result<()> {
+        let index = self.form.index.context("Choose a saved profile.")?;
+        if !self.confirm_delete {
+            self.confirm_delete = true;
+            self.status = "Click again to delete this profile from the file.".into();
+            return Ok(());
+        }
+        let mut next = self.profiles.clone();
+        let removed = next.providers.remove(index);
+        if next
+            .default_provider
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case(&removed.name))
+        {
+            next.default_provider = None;
+        }
+        next.save(&self.path, &self.profiles)?;
+        self.reload(window, cx);
+        self.status = "Profile deleted.".into();
+        Ok(())
+    }
+
+    fn deactivate(&mut self) -> Result<()> {
+        let mut next = self.profiles.clone();
+        next.default_provider = None;
+        next.save(&self.path, &self.profiles)?;
+        self.profiles = next;
+        self.invalidate();
+        self.status = "No active model profile. Saved profiles are unchanged.".into();
+        Ok(())
+    }
+
+    fn reload(&mut self, window: &mut Window, cx: &mut App) {
+        let generation = self.generation + 1;
+        *self = Self::new(self.path.clone(), window, cx);
+        self.generation = generation;
+        self.open = true;
+    }
+
+    fn active(&self) -> Option<&ProviderProfile> {
+        self.profiles
+            .get(self.profiles.default_provider.as_deref()?)
+    }
+}
+
+impl Inspector {
+    pub fn settings_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = &self.providers;
+        let theme = cx.theme();
+        let mut sidebar = v_flex()
+            .id("profiles")
+            .w(px(215.))
+            .h_full()
+            .flex_shrink_0()
+            .p_4()
+            .overflow_y_scroll()
+            .gap_2()
+            .bg(theme.muted.opacity(0.5))
+            .border_r_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Saved profiles"),
+            );
+        if state.profiles.providers.is_empty() {
+            sidebar = sidebar.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child("Choose a preset below."),
+            );
+        }
+        if state.active().is_some() {
+            sidebar = sidebar.child(
+                Button::new("deactivate")
+                    .small()
+                    .ghost()
+                    .label("Unset default")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Err(e) = this.providers.deactivate() {
+                            this.providers.status = e.to_string();
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        for (i, p) in state.profiles.providers.iter().enumerate() {
+            let active = state.active().is_some_and(|a| a.name == p.name);
+            sidebar = sidebar.child(
+                Button::new(("profile", i))
+                    .small()
+                    .selected(state.form.index == Some(i))
+                    .label(format!("{}{}", if active { "✓  " } else { "" }, p.name))
+                    .tooltip(p.name.clone())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let p = this.providers.profiles.providers[i].clone();
+                        this.providers.edit(Some(i), &p, window, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        sidebar = sidebar.child(
+            div()
+                .pt_3()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("New profile"),
+        );
+        for (i, (name, ..)) in PRESETS.iter().enumerate() {
+            sidebar = sidebar.child(
+                Button::new(("preset", i))
+                    .small()
+                    .ghost()
+                    .label(*name)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.providers.edit(None, &preset(i), window, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        let form = v_flex().id("settings-form").overflow_y_scroll().min_h_0().flex_1().p_5().gap_3()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("Model provider"))
+            .child(state.form.controls(cx))
+            .child(div().text_sm().text_color(theme.muted_foreground)
+                .child("Use a key variable or a literal key, never both. Saving rewrites the YAML file without comments. Only use trusted endpoints."))
+            .child(div().text_sm().text_color(theme.muted_foreground)
+                .child("Deployment is for Azure. API version applies to Azure and Anthropic. Retries apply to Gemini and the compatible chat servers."))
+            .child(div().text_sm().text_color(theme.warning)
+                .child("For Hermes use an isolated inference server with tools disabled. A local gateway may forward data."));
+        let actions = v_flex()
+            .gap_2()
+            .px_4()
+            .py_3()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .text_sm()
+                    .truncate()
+                    .child(state.path.display().to_string()),
+            )
+            .when(!state.status.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.foreground)
+                        .child(state.status.clone()),
+                )
+            })
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(
+                        Button::new("save-profile")
+                            .label("Save & use")
+                            .primary()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if let Err(e) = this.providers.save(window, cx) {
+                                    this.providers.status = e.to_string();
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("validate-profile")
+                            .label("Validate")
+                            .tooltip("Check settings without a network request")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.providers.status = match this
+                                    .providers
+                                    .form
+                                    .read(cx)
+                                    .and_then(|profile| profile.settings())
+                                    .and_then(|s| build_client(&s))
+                                {
+                                    Ok(_) => "Valid configuration. No request sent.".into(),
+                                    Err(e) => e.to_string(),
+                                };
+                                cx.notify();
+                            })),
+                    )
+                    .child(Button::new("reload").label("Reload").on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.providers.reload(window, cx);
+                            cx.notify();
+                        },
+                    )))
+                    .child(
+                        Button::new("delete")
+                            .ghost()
+                            .disabled(state.form.index.is_none())
+                            .label(if state.confirm_delete {
+                                "Confirm delete"
+                            } else {
+                                "Delete"
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if let Err(e) = this.providers.delete(window, cx) {
+                                    this.providers.status = e.to_string();
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            );
+        h_flex()
+            .flex_1()
+            .min_h_0()
+            .items_stretch()
+            .child(sidebar)
+            .child(v_flex().flex_1().min_w_0().child(form).child(actions))
+    }
+
+    pub fn provider_action(&self, cx: &mut Context<Self>) -> Div {
+        let state = &self.providers;
+        let mut section = v_flex()
+            .gap_2()
+            .pt_3()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .text_sm()
+            .child("Optional model review");
+        let Some(profile) = state.active() else {
+            return section.child(
+                Button::new("setup")
+                    .small()
+                    .label("Configure provider")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.providers.open = true;
+                        cx.notify();
+                    })),
+            );
+        };
+        let endpoint = profile
+            .endpoint
+            .as_deref()
+            .or_else(|| {
+                ProviderKind::from_provider(profile.provider_name())
+                    .ok()?
+                    .default_endpoint()
+            })
+            .unwrap_or("No network");
+        section = section
+            .child(format!(
+                "{}   ·   {}",
+                profile.name,
+                profile.model.as_deref().unwrap_or(profile.provider_name())
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(endpoint.to_owned()),
+            )
+            .when(
+                ProviderKind::from_provider(profile.provider_name()).ok()
+                    == Some(ProviderKind::Hermes),
+                |el| {
+                    el.child(
+                        div()
+                            .text_color(cx.theme().warning)
+                            .child("Use a trusted Hermes instance with agent tools disabled."),
+                    )
+                },
+            )
+            .child(
+                Button::new("ask")
+                    .small()
+                    .disabled(state.busy)
+                    .label(if state.busy {
+                        "Waiting…"
+                    } else {
+                        "Send masked excerpt"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.request_verdict(cx))),
+            );
+        if let Some(verdict) = &state.verdict {
+            section = section
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(verdict.label.clone()),
+                )
+                .child(verdict.rationale.clone())
+                .child(verdict.mitigation.clone());
+        }
+        section
+    }
+
+    fn request_verdict(&mut self, cx: &mut Context<Self>) {
+        let text = self.editor.read(cx).value();
+        let Some(revision) = self.session.current(&text) else {
+            return;
+        };
+        let Some(profile) = self.providers.active().cloned() else {
+            return;
+        };
+        let report = revision.report.clone();
+        self.error = None;
+        self.providers.invalidate();
+        let generation = self.providers.generation;
+        self.providers.busy = true;
+        cx.notify();
+        let task = cx.background_spawn(async move { review(profile, &text, &report) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.providers.generation != generation {
+                    return;
+                }
+                this.providers.busy = false;
+                match result {
+                    Ok(verdict) => this.providers.verdict = Some(verdict),
+                    Err(message) => this.error = Some(message),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+fn review(profile: ProviderProfile, text: &str, report: &ScanReport) -> Result<LlmVerdict, String> {
+    let settings = profile.settings().map_err(|e| e.to_string())?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "Could not start the model client.")?;
+    runtime.block_on(async {
+        let client = build_client(&settings).map_err(|e| e.to_string())?;
+        client
+            .enrich(text, report)
+            .await
+            .map_err(|_| "Model review failed. The local score is unchanged.".to_owned())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{test::TestWindowExt, TestAppContext, WindowOptions};
+
+    #[gpui_kit::test]
+    fn edit_reload_and_delete_named_profiles(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("providers.yaml");
+        let (handle, view) = cx.update(|cx| {
+            crate::init_app(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Inspector::new(None, config.clone(), window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("providers", cx);
+            window.click(("preset", 3usize), cx);
+            let fields = view.read(cx).providers.form.fields.clone();
+            for (i, value) in [
+                (0, "router-work"),
+                (2, "example/model"),
+                (4, "WORK_ROUTER_KEY"),
+                (6, "45"),
+                (7, "1"),
+            ] {
+                fields[i].update(cx, |field, cx| field.set_value(value, window, cx));
+            }
+            window.click("save-profile", cx);
+            window.click("reload", cx);
+            let active = view.read(cx).providers.active().unwrap();
+            assert_eq!(active.name, "router-work");
+            assert_eq!(active.provider_name(), "openrouter");
+            assert_eq!(active.api_key_env.as_deref(), Some("WORK_ROUTER_KEY"));
+            assert!(active.api_key.is_none());
+            assert_eq!(active.model.as_deref(), Some("example/model"));
+            assert_eq!(active.timeout_secs, Some(45));
+            assert_eq!(active.max_retries, Some(1));
+            window.click("deactivate", cx);
+            assert!(view.read(cx).providers.active().is_none());
+            window.click("delete", cx);
+            assert_eq!(ProviderProfiles::load(&config).unwrap().providers.len(), 1);
+            window.click("delete", cx);
+            assert!(ProviderProfiles::load(&config)
+                .unwrap()
+                .providers
+                .is_empty());
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn no_network_verdict_path_uses_selected_config() {
+        let profile = ProviderProfile {
+            name: "offline".into(),
+            provider: Some("noop".into()),
+            ..Default::default()
+        };
+        let mut session = crate::session::Session::new();
+        session.scan("test").unwrap();
+        let verdict = review(profile, "test", &session.revisions[0].report).unwrap();
+        assert_eq!(verdict.label, "unavailable");
+    }
+}

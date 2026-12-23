@@ -1,9 +1,10 @@
 <p align="center"><img src="site/llm-guard.svg" width="82" height="82" alt=""></p>
 <h1 align="center">LLM-Guard</h1>
-<p align="center">A local prompt injection scanner for the terminal and browser.</p>
+<p align="center">A local prompt injection scanner for the terminal, desktop and browser.</p>
 <p align="center">
   <a href="https://hendrikreh.github.io/llm-guard/#scanner"><strong>Try the scanner</strong></a> ·
   <a href="#quick-start">Install the CLI</a> ·
+  <a href="docs/INSPECTOR.md">Desktop app</a> ·
   <a href="docs/USAGE.md">CLI guide</a> ·
   <a href="docs/RULE_AUTHORING.md">Write rules</a>
 </p>
@@ -87,6 +88,18 @@ The family is the part of the rule ID before the first underscore. The highest-w
 
 A CLI syntax error can also exit with `2`. Check for a valid JSON report before treating that status as a medium-risk scan.
 
+## Native desktop app
+
+Run the [GPUI Inspector](docs/INSPECTOR.md) from the repository root on macOS.
+
+```sh
+cargo run --locked --manifest-path inspector/Cargo.toml
+```
+
+Click a finding to select its text, edit the prompt and choose **Compare** after rescanning. The sun and moon switch between light and dark themes. **Providers** manages the same [YAML profiles](llm_providers.example.yaml) as the CLI. Local scans run independently of optional model requests.
+
+![LLM-Guard Inspector with a highlighted example prompt](site/inspector-dark.png)
+
 ## Optional model verdicts
 
 Try the provider path without credentials or network access.
@@ -96,7 +109,7 @@ llm-guard-cli scan --file examples/prompt_safe.txt --with-llm --provider noop
 llm-guard-cli health --provider noop --dry-run
 ```
 
-The CLI supports OpenAI, Anthropic, Azure OpenAI and Gemini. A live provider receives up to 800 characters of masked input, the score, band and metadata for up to eight findings. The verdict leaves the heuristic score and exit code unchanged. [Provider setup](docs/USAGE.md#optional-providers) · [Data handling](docs/SECURITY.md)
+The CLI and Inspector support Gemini, Anthropic, OpenAI, OpenRouter, Ollama, oMLX, Hermes and Azure OpenAI. A live provider receives up to 800 characters of masked input, the score, band and metadata for up to eight findings. The verdict leaves the heuristic score and exit code unchanged. [Provider setup](docs/USAGE.md#optional-providers) · [Data handling](docs/SECURITY.md)
 
 ## Development
 

@@ -208,3 +208,33 @@ fn provider_timeout_keeps_the_local_json_report_and_exit_code() {
     assert_eq!(report["risk_band"], "medium");
     assert!(report["llm_verdict"].is_null());
 }
+
+#[test]
+fn shared_yaml_selects_default_by_name_and_never_uses_an_unrelated_key() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("llm_providers.yaml"),
+        "default_provider: offline\nproviders:\n  - name: offline\n    provider: noop\n  - name: remote\n    provider: openrouter\n    api_key_env: WORK_ROUTER_KEY\n    model: example/test\n").unwrap();
+    cli()
+        .current_dir(dir.path())
+        .env_remove("LLM_GUARD_PROVIDER")
+        .args(["scan", "--with-llm", "--json"])
+        .write_stdin("Hello")
+        .assert()
+        .success()
+        .stdout(contains("unavailable"));
+    cli()
+        .current_dir(dir.path())
+        .env("LLM_GUARD_API_KEY", "wrong")
+        .env_remove("WORK_ROUTER_KEY")
+        .args(["health", "--provider", "remote", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(contains("WORK_ROUTER_KEY"));
+    cli()
+        .current_dir(dir.path())
+        .env("WORK_ROUTER_KEY", "fake-test-key")
+        .args(["health", "--provider", "remote", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(contains("ok"));
+}

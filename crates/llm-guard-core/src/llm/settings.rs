@@ -35,13 +35,22 @@ impl LlmSettings {
     /// Load settings from environment variables.
     ///
     /// * `LLM_GUARD_PROVIDER` — Provider identifier (default: `openai`).
-    /// * `LLM_GUARD_API_KEY`  — API key/token (required).
+    /// * `LLM_GUARD_API_KEY`  — API key/token (optional for local servers).
     /// * `LLM_GUARD_ENDPOINT` — Optional custom endpoint/base URL.
     pub fn from_env() -> Result<Self> {
-        Self::from_map(std::env::vars().collect())
+        let mut vars: HashMap<_, _> = std::env::vars()
+            .filter(|(k, _)| k.starts_with("LLM_GUARD_"))
+            .collect();
+        if let Some(name) = vars.get(Self::PROVIDER_ENV) {
+            if super::ProviderKind::from_provider(name.trim()).is_ok_and(|kind| kind.key_optional())
+            {
+                vars.remove(Self::API_KEY_ENV);
+            }
+        }
+        Self::from_map(vars)
     }
 
-    fn from_map(vars: HashMap<String, String>) -> Result<Self> {
+    pub(super) fn from_map(vars: HashMap<String, String>) -> Result<Self> {
         let get_trimmed = |key: &str| -> Option<String> {
             vars.get(key)
                 .map(|v| v.trim())
@@ -54,33 +63,28 @@ impl LlmSettings {
             .filter(|v| !v.is_empty())
             .map(|v| v.to_string())
             .unwrap_or_else(|| "openai".to_string());
-        let provider_lower = provider.to_lowercase();
-        let api_key = match provider_lower.as_str() {
-            "noop" => get_trimmed(Self::API_KEY_ENV).unwrap_or_default(),
-            _ => vars
-                .get(Self::API_KEY_ENV)
-                .map(|v| v.trim())
-                .filter(|v| !v.is_empty())
-                .map(|v| v.to_string())
-                .with_context(|| {
-                    format!(
-                        "environment variable {} must be set when --with-llm is used",
-                        Self::API_KEY_ENV
-                    )
-                })?,
-        };
+        let api_key = get_trimmed(Self::API_KEY_ENV).unwrap_or_default();
+        if api_key.is_empty() && !super::ProviderKind::from_provider(&provider)?.key_optional() {
+            anyhow::bail!(
+                "set {} or configure an API key for {provider}",
+                Self::API_KEY_ENV
+            );
+        }
         let endpoint = get_trimmed(Self::ENDPOINT_ENV);
         let model = get_trimmed(Self::MODEL_ENV);
         let deployment = get_trimmed(Self::DEPLOYMENT_ENV);
         let project = get_trimmed(Self::PROJECT_ENV);
         let workspace = get_trimmed(Self::WORKSPACE_ENV);
-        let timeout_secs = vars
-            .get(Self::TIMEOUT_ENV)
-            .and_then(|v| v.trim().parse::<u64>().ok());
-        let max_retries = vars
-            .get(Self::RETRIES_ENV)
-            .and_then(|v| v.trim().parse::<u32>().ok())
+        let timeout_secs = get_trimmed(Self::TIMEOUT_ENV)
+            .map(|v| v.parse::<u64>())
+            .transpose()
+            .context("invalid LLM timeout")?;
+        let max_retries = get_trimmed(Self::RETRIES_ENV)
+            .map(|v| v.parse::<u32>())
+            .transpose()
+            .context("invalid LLM retry count")?
             .unwrap_or(2);
+        anyhow::ensure!(timeout_secs != Some(0), "timeout_secs must be positive");
         let api_version = get_trimmed(Self::API_VERSION_ENV);
 
         Ok(Self {
@@ -211,7 +215,7 @@ mod tests {
             api_key in proptest::option::of(trimmed_string()),
             endpoint in proptest::option::of(trimmed_string()),
             model in proptest::option::of(trimmed_string()),
-            timeout in proptest::option::of(0u64..120u64),
+            timeout in proptest::option::of(1u64..120u64),
             retries in proptest::option::of(0u32..6u32)
         ) {
             let mut vars = HashMap::new();

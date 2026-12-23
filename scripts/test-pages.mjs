@@ -7,6 +7,9 @@ import { runInNewContext } from "node:vm";
 import init, { max_input_chars, scan } from "../dist/scanner.js";
 
 const html = readFileSync("dist/index.html", "utf8");
+for (const [, asset] of html.matchAll(/src="\.\/([^"]+)"/g)) {
+  assert.ok(readFileSync(join("dist",asset)).length, "Missing asset " + asset);
+}
 const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
 assert.equal(ids.length, new Set(ids).size, "Each page element needs a unique ID");
 for (const [, id] of html.matchAll(/(?:href="#|for=")([^"]+)"/g)) {

@@ -232,6 +232,10 @@ textarea:focus { outline-width: 2px; outline-offset: 0 }
   gap: 9%;
   align-items: center;
 }
+.preview { min-width: 0 }
+.preview img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 12px }
+.preview .day, [data-theme="light"] .preview .night { display: none }
+[data-theme="light"] .preview .day { display: block }
 .info h2 { margin: 10px 0 16px }
 .info p:not(.eyebrow) { color: var(--secondary); margin-bottom: 16px }
 .info a { color: var(--mint); font-weight: 550 }
@@ -247,6 +251,7 @@ footer { margin-top: 85px; border-top: 1px solid var(--line) }
 footer .wrap { min-height: 96px; font-size: .86rem }
 footer .brand { font-size: 1rem }
 @media (max-width: 900px) {
+  nav a[href="#desktop"] { display: none }
   .console { grid-template-columns: 1fr }
   .editor { border: 0; border-bottom: 1px solid var(--line) }
   .hero { grid-template-columns: 1.4fr 1fr }

@@ -1,17 +1,41 @@
-# Example provider configuration for llm-guard.
-# Omit literal keys. Supply LLM_GUARD_API_KEY via the environment.
-# Choose a model supported by your provider and check any custom endpoints.
+# Copy to llm_providers.yaml in a trusted working directory, or use the Inspector.
+# Model IDs are examples. Set the exact names installed or available to you.
+# A default selects a profile. Scanning is local until you request a model verdict.
+default_provider: offline
 providers:
-  - name: "openai"
-    model: "gpt-5"
-  - name: "anthropic"
-    model: "claude-haiku-4-5"
-    api_version: "2023-06-01"
-  - name: "gemini"
-    model: "gemini-2.5-pro"
-  - name: "azure"
-    endpoint: "https://your-resource.openai.azure.com"
-    deployment: "gpt-5"
-    api_version: "2024-02-15-preview"
+  - name: offline
+    provider: noop
+  - name: ollama
+    endpoint: http://127.0.0.1:11434/v1
+    model: llama3.2
     timeout_secs: 60
-    max_retries: 3
+    max_retries: 1
+  - name: omlx
+    endpoint: http://127.0.0.1:8000/v1
+    model: your-installed-model
+    # api_key_env: OMLX_API_KEY
+  - name: hermes
+    # Use a trusted, isolated gateway with agent tools disabled.
+    endpoint: http://127.0.0.1:8642/v1
+    model: hermes-agent
+    api_key_env: HERMES_API_KEY
+    max_retries: 0
+  - name: openrouter
+    endpoint: https://openrouter.ai/api/v1
+    model: openai/gpt-4o-mini
+    api_key_env: OPENROUTER_API_KEY
+  - name: openai
+    model: gpt-4o-mini
+    api_key_env: OPENAI_API_KEY
+  - name: anthropic
+    model: claude-haiku-4-5
+    api_key_env: ANTHROPIC_API_KEY
+    api_version: "2023-06-01"
+  - name: gemini
+    model: gemini-2.5-flash
+    api_key_env: GEMINI_API_KEY
+  - name: azure
+    endpoint: https://your-resource.openai.azure.com
+    deployment: your-deployment
+    api_key_env: AZURE_OPENAI_API_KEY
+    api_version: "2024-02-15-preview"

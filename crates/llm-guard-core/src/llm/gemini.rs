@@ -28,7 +28,7 @@ impl GeminiClient {
         let model = settings
             .model
             .clone()
-            .unwrap_or_else(|| "gemini-1.5-flash".to_string());
+            .unwrap_or_else(|| "gemini-2.5-flash".to_string());
         let url = format!(
             "{}/v1beta/models/{}:generateContent",
             base.trim_end_matches('/'),
