@@ -1,0 +1,51 @@
+name: Homebrew
+
+on:
+  pull_request:
+    paths:
+      - "Formula/**"
+      - "Casks/**"
+      - ".github/workflows/homebrew.yml"
+  push:
+    branches: [main]
+    paths:
+      - "Formula/**"
+      - "Casks/**"
+      - ".github/workflows/homebrew.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install and test the CLI from this checkout
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          fi
+          brew tap hendrikreh/llm-guard "$GITHUB_WORKSPACE"
+          brew install hendrikreh/llm-guard/llm-guard-cli
+          brew test hendrikreh/llm-guard/llm-guard-cli
+      - name: Install Inspector and verify its signature and ticket
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p "$RUNNER_TEMP/Applications"
+          brew install --cask --appdir="$RUNNER_TEMP/Applications" hendrikreh/llm-guard/llm-guard-inspector
+          app="$RUNNER_TEMP/Applications/LLM-Guard Inspector.app"
+          codesign --verify --deep --strict "$app"
+          xcrun stapler validate "$app"
+          "$app/Contents/MacOS/llm-guard-inspector" --version

@@ -264,6 +264,7 @@ textarea:focus { outline-width: 2px; outline-offset: 0 }
 .info a:not(.primary), summary { color: var(--mint); font-weight: 550 }
 .info .actions { flex-wrap: wrap; gap: 12px 22px; margin-top: 22px }
 .info .note:last-child { color: var(--muted); margin-bottom: 0 }
+#homebrew { grid-template-columns: 2fr 3fr; gap: 5% }
 #preview { grid-template-columns: 1.13fr 1fr }
 #preview .preview { grid-area: 1 / 1 }
 summary { cursor: pointer }
@@ -284,12 +285,14 @@ td:last-child, th:last-child { text-align: right }
 thead th { color: var(--muted); font-size: .85rem }
 .dot { display: inline-block; margin-right: 10px; width: 9px; height: 9px; border-radius: 50%; background: currentColor }
 .terminal .report-head { font-size: .85rem; padding: 12px 20px; border-bottom: 1px solid var(--line) }
+.terminal pre + .report-head { border-top: 1px solid var(--line) }
 .terminal pre { padding: 20px; background: var(--bg); font-size: .84rem; line-height: 2; overflow-x: auto }
+#homebrew pre { padding: 16px; font-size: .8rem; white-space: pre-wrap; overflow-wrap: anywhere }
 footer { margin-top: 85px; border-top: 1px solid var(--line) }
 footer .wrap { min-height: 96px; font-size: .86rem }
 footer .brand { font-size: 1rem }
 @media (max-width: 900px) {
-  nav a[href="#desktop"] { display: none }
+  nav a[href="#desktop"], nav a[href="#scoring"] { display: none }
   .console { grid-template-columns: 1fr }
   .editor { border: 0; border-bottom: 1px solid var(--line) }
   .hero { grid-template-columns: 1.4fr 1fr }
@@ -298,13 +301,13 @@ footer .brand { font-size: 1rem }
 @media (max-width: 720px) {
   nav { min-height: 64px; gap: 16px; font-size: .85rem }
   .github { padding: 5px 9px }
-  nav a[href="#scanner"], nav a[href="#scoring"] { display: none }
+  nav a[href="#scanner"] { display: none }
   .brand { font-size: 1.13rem; gap: 6px }
   .hero { display: block; position: relative; padding-top: 48px; padding-bottom: 52px }
   .art { position: absolute; width: 110px; top: 10px; right: -3%; z-index: -1 }
   h1 { font-size: clamp(2.5rem, 10.1vw, 3.9rem); margin-block: 23px 16px }
   .actions { margin-top: 22px }
-  .info, #preview { grid-template-columns: 1fr; gap: 25px }
+  .info, #homebrew, #preview { grid-template-columns: 1fr; gap: 25px }
   #preview .preview { grid-area: auto }
   .section-title { flex-wrap: wrap; gap: 6px 14px; margin-bottom: 12px }
   .local { font-size: .78rem }
@@ -317,8 +320,14 @@ footer .brand { font-size: 1rem }
   footer .wrap { padding-block: 26px; flex-wrap: wrap; gap: 14px 20px }
   footer .brand { width: 100% }
 }
+@media (max-width: 490px) {
+  nav { gap: 12px }
+  nav .brand { font-size: 1.04rem; white-space: nowrap }
+  nav a[href="#install"], .github span { display: none }
+  #homebrew pre { padding: 13px; font-size: .75rem }
+}
 @media (max-width: 380px) {
-  nav a[href="#install"] { display: none }
+  nav a[href="#homebrew"] { display: none }
   .terminal .report-head { padding-inline: 12px; font-size: .75rem }
   .terminal .quiet { font-size: .78rem }
 }
@@ -329,7 +338,7 @@ footer .brand { font-size: 1rem }
   #count, #findings small { font-size: .7rem }
   #findings button { gap: 7px; font-size: .75rem }
   .art { width: 90px; top: 16px }
-  .github span, .primary span { display: none }
+  .primary span { display: none }
   .actions { gap: 8px }
   .actions a { padding-inline: 9px; font-size: .86rem }
   th, td { font-size: .9rem; padding-inline: 3px }

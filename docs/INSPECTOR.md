@@ -2,9 +2,27 @@
 
 ## Install on macOS
 
-1. [Download Inspector v0.10.0 for Apple Silicon](https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/LLM-Guard-Inspector-v0.10.0-macos-arm64.zip). The app is signed with Developer ID and notarized by Apple.
+The packaged app runs on Apple Silicon. Both installation methods use the same signed and notarized app. Open **LLM-Guard Inspector** in Applications to try the built-in example. Local scans work without a provider or API key. The installed app saves profiles in `~/Library/Application Support/llm-guard/llm_providers.yaml`.
+
+### Install with Homebrew
+
+```sh
+brew tap hendrikreh/llm-guard https://github.com/HendrikReh/llm-guard.git
+brew install --cask hendrikreh/llm-guard/llm-guard-inspector
+```
+
+If you already installed the identical app from the ZIP, add the tap and use this command in place of the install line above. Homebrew checks that the existing app matches before [adopting it](https://docs.brew.sh/Manpage#install-options-formulacask-).
+
+```sh
+brew install --cask --adopt hendrikreh/llm-guard/llm-guard-inspector
+```
+
+If the copies differ, quit Inspector and move the old app out of Applications before installing the cask. To upgrade a Homebrew installation, run `brew update` and then `brew upgrade --cask hendrikreh/llm-guard/llm-guard-inspector`. The [cask](../Casks/llm-guard-inspector.rb) leaves your provider profiles in place on uninstall.
+
+### Install from the ZIP
+
+1. [Download Inspector v0.10.0 for Apple Silicon](https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/LLM-Guard-Inspector-v0.10.0-macos-arm64.zip) and [verify the checksum](#verify-a-download).
 2. Extract the ZIP and move **LLM-Guard Inspector.app** to **Applications**.
-3. Open Inspector to try the built-in example. Local scans work without a provider or API key. The installed app saves profiles in `~/Library/Application Support/llm-guard/llm_providers.yaml`.
 
 ### Verify a download
 

@@ -29,6 +29,8 @@ In the output directory run `shasum -a 256 -c SHA256SUMS`. Extract the ZIPs, ver
 ## Post-Release
 
 - [ ] Tag the release (`git tag vX.Y.Z && git push --tags`).
+- [ ] Update the [Homebrew formula](../Formula/llm-guard-cli.rb) with the tag archive URL and its SHA-256 digest. The formula builds from the source tarball, which has a different digest from the CLI ZIP.
+- [ ] Update the [Inspector cask](../Casks/llm-guard-inspector.rb) with the release version and the Apple Silicon app ZIP digest from `SHA256SUMS`. Test both packages with the [Homebrew checks](TESTING_GUIDE.md#homebrew-packages).
 - [ ] After verifying the published files, update the version, ZIP links and checksum links in `README.md`, `docs/INSPECTOR.md`, `docs/USAGE.md`, `RELEASE_NOTES.md` and `site/index.html`. Run the [Pages checks](TESTING_GUIDE.md#build-and-test-github-pages) and verify the downloads on the [live site](https://hendrikreh.github.io/llm-guard/#desktop).
 - [ ] Publish announcement/update (Slack, email, or community channels).
 - [ ] Monitor issue tracker for regressions or release-specific bugs.

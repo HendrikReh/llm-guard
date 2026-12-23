@@ -78,6 +78,26 @@ Open [the local demo](http://127.0.0.1:8000/) and check the sample buttons, matc
 
 The Node check compares browser and CLI reports for all three example files, verifies the demo’s input limit and checks the README and site download URLs against the linked release tag. It runs offline after the build. Change `site/` or `crates/llm-guard-web/` and rebuild to refresh `dist/`.
 
+### Homebrew packages
+
+The [Homebrew workflow](../.github/workflows/homebrew.yml) installs and tests the CLI on macOS and Linux when packaging changes. The macOS job also installs Inspector and verifies the app signature and notarization ticket.
+
+On an Apple Silicon test Mac with Homebrew and no existing LLM-Guard installation or tap, run these commands from a committed checkout. Homebrew clones the local commit and fetches the published artifacts named in the package definitions.
+
+```sh
+brew tap hendrikreh/llm-guard "$PWD"
+brew install hendrikreh/llm-guard/llm-guard-cli
+brew test hendrikreh/llm-guard/llm-guard-cli
+brew install --cask hendrikreh/llm-guard/llm-guard-inspector
+brew style hendrikreh/llm-guard/llm-guard-cli hendrikreh/llm-guard/llm-guard-inspector
+brew audit --strict --online --formula hendrikreh/llm-guard/llm-guard-cli
+brew audit --strict --online --cask hendrikreh/llm-guard/llm-guard-inspector
+codesign --verify --deep --strict "/Applications/LLM-Guard Inspector.app"
+xcrun stapler validate "/Applications/LLM-Guard Inspector.app"
+```
+
+The formula test checks the CLI version, a medium-risk JSON scan with exit code 2 and the bundled example profile. For a test with an existing app in Applications, use a separate `--appdir` for the cask and adjust the verification paths to match.
+
 ## Quick Reference
 
 ### Most Common Commands

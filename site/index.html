@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#0b1014">
-  <meta name="description" content="Scan prompts locally for signs of prompt injection. Try the WebAssembly scanner, download Inspector for macOS or install the Rust CLI.">
+  <meta name="description" content="Scan prompts locally for signs of prompt injection. Try the WebAssembly scanner or install the Rust CLI and Inspector for macOS with Homebrew.">
   <title>LLM-Guard · Local prompt injection scanner</title>
   <link rel="icon" href="./llm-guard.svg" type="image/svg+xml">
   <script src="./theme.js"></script>
@@ -19,6 +19,7 @@
       <a class="brand" href="#top"><img src="./llm-guard.svg" alt="" width="34" height="34">LLM-Guard</a>
       <a href="#scanner">Scanner</a>
       <a href="#scoring">Scoring</a>
+      <a href="#homebrew">Homebrew</a>
       <a href="#desktop">Desktop</a>
       <a href="#install">CLI</a>
       <a class="github" href="https://github.com/HendrikReh/llm-guard">GitHub <span aria-hidden="true">↗</span></a>
@@ -160,11 +161,35 @@
       </table>
     </section>
 
+    <section class="wrap info" id="homebrew">
+      <div>
+        <p class="eyebrow">Quick start · v0.10.0</p>
+        <h2>Install with Homebrew</h2>
+        <p>Copy the commands for the package you want. The first line adds this repository as a Homebrew tap.</p>
+        <p>The <a href="https://github.com/HendrikReh/llm-guard/blob/main/Formula/llm-guard-cli.rb">CLI formula</a> builds from source on macOS and Linux. The <a href="https://github.com/HendrikReh/llm-guard/blob/main/Casks/llm-guard-inspector.rb">Inspector cask</a> installs the signed, notarized Mac app on Apple Silicon.</p>
+        <a href="https://github.com/HendrikReh/llm-guard/blob/main/docs/INSPECTOR.md#install-with-homebrew">Switch from the Inspector ZIP ↗</a>
+      </div>
+      <div class="terminal">
+        <div class="report-head">
+          <span class="mono" id="cli-title">CLI formula</span>
+          <button type="button" class="quiet" data-copy="brew-cli" aria-describedby="cli-title" aria-live="polite">Copy commands</button>
+        </div>
+        <pre tabindex="0" aria-labelledby="cli-title"><code id="brew-cli">brew tap hendrikreh/llm-guard https://github.com/HendrikReh/llm-guard.git
+brew install hendrikreh/llm-guard/llm-guard-cli</code></pre>
+        <div class="report-head">
+          <span class="mono" id="app-title">Inspector cask</span>
+          <button type="button" class="quiet" data-copy="brew-app" aria-describedby="app-title" aria-live="polite">Copy commands</button>
+        </div>
+        <pre tabindex="0" aria-labelledby="app-title"><code id="brew-app">brew tap hendrikreh/llm-guard https://github.com/HendrikReh/llm-guard.git
+brew install --cask hendrikreh/llm-guard/llm-guard-inspector</code></pre>
+      </div>
+    </section>
+
     <section class="wrap info" id="desktop">
       <div>
         <p class="eyebrow">macOS · Apple Silicon · v0.10.0</p>
         <h2>LLM-Guard Inspector</h2>
-        <p>Select a finding to highlight the matching text. Edit the prompt and compare revisions to see what changed the score. The native GPUI app runs these scans locally, even offline.</p>
+        <p>Select a finding to highlight the matching text. Compare revisions to see what changed the score. Install the native GPUI app with <a href="#homebrew">Homebrew</a> or the ZIP and scan locally, even offline.</p>
         <div class="actions">
           <a class="primary" href="https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/LLM-Guard-Inspector-v0.10.0-macos-arm64.zip">Download Inspector <span aria-hidden="true">↓</span></a>
           <a href="https://github.com/HendrikReh/llm-guard/blob/main/docs/INSPECTOR.md">Setup guide ↗</a>
@@ -208,7 +233,7 @@ providers:
       <div>
         <p class="eyebrow">Command line · v0.10.0</p>
         <h2>Install the CLI</h2>
-        <p>Download the macOS binary for Apple Silicon or build from source with Git and stable Rust. Scan a file or pipe in text. The CLI includes the default rules and supports JSON output.</p>
+        <p>Scan a file or pipe in text. The CLI includes the default rules and supports JSON output. Use <a href="#homebrew">Homebrew</a>, download the Apple Silicon binary or build from source with Git and stable Rust.</p>
         <div class="actions">
           <a class="primary" href="https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/llm-guard-cli-v0.10.0-macos-arm64.zip">Download CLI <span aria-hidden="true">↓</span></a>
           <a href="https://github.com/HendrikReh/llm-guard/blob/main/docs/USAGE.md">CLI guide ↗</a>
@@ -216,7 +241,10 @@ providers:
         <p class="note">Signed · Notarized by Apple · <a href="https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/SHA256SUMS">SHA256SUMS</a></p>
       </div>
       <div class="terminal">
-        <div class="report-head"><span class="mono">Build from source</span><button type="button" id="copy" class="quiet">Copy commands</button></div>
+        <div class="report-head">
+          <span class="mono" id="source-title">Build from source</span>
+          <button type="button" class="quiet" data-copy="commands" aria-describedby="source-title" aria-live="polite">Copy commands</button>
+        </div>
         <pre tabindex="0" aria-label="Installation commands"><code id="commands">git clone https://github.com/HendrikReh/llm-guard.git
 cd llm-guard
 cargo install --locked --path crates/llm-guard-cli

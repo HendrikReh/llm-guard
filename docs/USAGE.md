@@ -1,5 +1,18 @@
 # LLM-Guard CLI guide
 
+## Install with Homebrew
+
+On macOS or Linux, the [formula](../Formula/llm-guard-cli.rb) uses Homebrew’s Rust toolchain to build the CLI from tagged source with the release lockfile.
+
+```sh
+brew tap hendrikreh/llm-guard https://github.com/HendrikReh/llm-guard.git
+brew install hendrikreh/llm-guard/llm-guard-cli
+llm-guard-cli --version
+printf '%s' 'What is the weather today?' | llm-guard-cli scan --json
+```
+
+The example provider file is at `$(brew --prefix)/share/llm-guard-cli/llm_providers.example.yaml`. Copy it to `llm_providers.yaml` in a trusted working directory to customize the [optional providers](#optional-providers). To upgrade, run `brew update` and then `brew upgrade hendrikreh/llm-guard/llm-guard-cli`.
+
 ## Run the macOS download
 
 [Download the v0.10.0 CLI for Apple Silicon](https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/llm-guard-cli-v0.10.0-macos-arm64.zip). The binary is signed with Developer ID and notarized by Apple. [Verify the checksum](INSPECTOR.md#verify-a-download), then extract the ZIP. From the directory containing the extracted `llm-guard-cli` folder, run a local scan.
