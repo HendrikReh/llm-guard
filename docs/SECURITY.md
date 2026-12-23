@@ -15,7 +15,7 @@ A quote, a code sample or a training document can trigger the rules. A harmful p
 | `scan --tail` | The CLI also keeps the last snapshot in memory to skip repeats. |
 | `--with-llm --provider noop` | Exercises the verdict path without an external request. |
 | `--with-llm` with a live provider | The adapter sends a masked excerpt of up to 800 characters, the score and band, and up to eight rule IDs, spans and weights. Live calls can incur charges. |
-| `health` | By default sends a synthetic probe. Use `--dry-run` to stop after client construction. |
+| `health` | Sends a synthetic probe. Select one provider when sharing an environment key across profiles. Use `--dry-run` to stop after client construction. |
 
 The scanner matches the original input. It masks common email addresses, bearer credentials, key prefixes and labeled secrets before extracting local report windows or provider excerpts. Each masked byte becomes an asterisk to preserve byte offsets. Local excerpts contain up to 240 characters. This is best-effort masking. Secrets in unrecognized formats can remain visible, and the mask reveals the original byte length.
 
@@ -27,6 +27,6 @@ Avoid sensitive prompts, especially in the browser demo, live requests and logs.
 - Run provider commands only in a trusted working directory. Review `llm_providers.yaml` or pass a known profile file with `--providers-config`. A configured endpoint can receive prompts and credentials.
 - Supply credentials with `LLM_GUARD_API_KEY`. Keep keys out of source control and use separate credentials for each provider.
 - The CLI's live adapters default to a 30-second request timeout. Gemini can retry requests. The Rig adapters do not use `LLM_GUARD_MAX_RETRIES`.
-- A model verdict never changes the heuristic score. Treat configuration failures, malformed reports and failed calls as errors.
+- A model verdict never changes the heuristic score. A failed live verdict request produces a warning and a local report with a null verdict. If you require a verdict, check the field explicitly.
 
 See [usage](USAGE.md) and [verification](TESTING_GUIDE.md).

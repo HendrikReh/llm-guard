@@ -112,7 +112,10 @@ mod tests {
 
     #[test]
     fn provider_context_limits_text_and_omits_finding_excerpts() {
-        let input = format!("email@example.org {}outside", "🦀".repeat(800));
+        let input = format!(
+            "email@example.org token: Bearer secret.token password='private phrase' {}outside",
+            "🦀".repeat(800)
+        );
         let finding = Finding {
             rule_id: "CODE_TEST".into(),
             span: (3200, 3205),
@@ -128,6 +131,8 @@ mod tests {
         );
         let context = scan_context(&input, &report);
         assert!(!context.contains("email@example.org"));
+        assert!(!context.contains("secret.token"));
+        assert!(!context.contains("phrase"));
         assert!(!context.contains("outside"));
         assert!(!context.contains("private excerpt"));
         let value: serde_json::Value = serde_json::from_str(&context).unwrap();

@@ -49,10 +49,10 @@ The [browser entry point](../crates/llm-guard-web/src/lib.rs) uses the bundled r
 
 ## Key Design Choices
 
-- **Rule Repositories** — The `RuleRepository` trait lets us source detection rules from files, memory, or a remote service without touching scanner internals. `FileRuleRepository` caches parsed rules with `OnceCell`.
+- **Rule Repositories** — The `RuleRepository` trait lets us source detection rules from files, memory, or a remote service without touching scanner internals. `FileRuleRepository` caches parsed rules with `OnceCell`. The CLI calls `DefaultScanner::prepare` before reading input to compile and reuse matchers across snapshots.
 - **Scoring Heuristics** — `ScoreBreakdown` tracks raw vs. adjusted weight, a per-family contribution list, and the length normalisation factor. A dampening factor (default `0.5`) reduces the impact of repeated hits in the same rule family.
 - **1 MB Input Guardrail** — The CLI streams both stdin and files in 8 KB chunks, rejecting oversize or non-UTF-8 data early. Tail mode uses the same helper to avoid duplicating logic.
-- **LLM Verdict Handling** — The adapters share an 800-character masked input budget. The Rig adapter falls back to `unknown` for some malformed responses. Errors from live calls can abort a scan.
+- **LLM Verdict Handling** — The adapters share an 800-character masked input budget. The Rig adapter falls back to `unknown` for some malformed responses. A failed call produces a warning and a local report with a null verdict.
 - **Exit Codes** — Risk bands map to `0` (low), `2` (medium), and `3` (high). CI/CD pipelines can gate deployments by capturing these codes.
 
 ## File Structure Cheatsheet

@@ -55,7 +55,7 @@ Automated guards prevent malformed packs:
 
 - Duplicate IDs are rejected.
 - Weights must remain within `0.0..=100.0`.
-- The scanner checks regex compilation when scanning. Use `scan` after `list-rules` to test a pack.
+- Both `scan` and `list-rules` check regex compilation before reading prompt input.
 - `window` must be greater than zero when provided.
 
 After editing rule files, run:

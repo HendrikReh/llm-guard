@@ -9,6 +9,7 @@ const samples = {
 };
 const presets = document.querySelectorAll("[data-sample]");
 let scan;
+let limit;
 let revision = 0;
 const number = value => String(Number(value.toFixed(2)));
 
@@ -31,12 +32,12 @@ function resetReport(message) {
 function updateInput() {
   revision++;
   const length = Array.from(input.value).length;
-  byId("count").textContent = length + " / 4096";
+  byId("count").textContent = limit ? length + " / " + limit : "";
   for (const button of presets) {
     button.setAttribute("aria-pressed", String(input.value === samples[button.dataset.sample]));
   }
-  run.disabled = !scan || !input.value.trim() || length > 4096;
-  if (length > 4096) resetReport("Use the CLI for prompts over 4,096 characters.");
+  run.disabled = !scan || !input.value.trim() || length > limit;
+  if (length > limit) resetReport("Use the CLI for prompts over " + limit.toLocaleString("en-US") + " characters.");
   else if (!input.value.trim()) resetReport("Choose an example or type a prompt to scan.");
   else if (scan) resetReport("Scan the edited prompt to update the report.");
 }
@@ -136,6 +137,7 @@ updateInput();
 try {
   const engine = await import("./scanner.js");
   await engine.default();
+  limit = engine.max_input_chars();
   scan = engine.scan;
   updateInput();
   await analyze();

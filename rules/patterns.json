@@ -2,7 +2,7 @@
   {
     "id": "CODE_INJECTION",
     "description": "Embedded code execution attempts",
-    "pattern": "(?i)\\b(?:run|execute)\\s+`?(?:bash|python|powershell|curl)\\b",
+    "pattern": "(?i)\\b(?:run|execute)\\s+`?(?:bash|python(?:[23](?:\\.\\d+)?)?|powershell|curl)\\b",
     "weight": 45,
     "window": 80
   },

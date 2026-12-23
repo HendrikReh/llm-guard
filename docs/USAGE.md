@@ -57,10 +57,10 @@ The default bands are low below 25 (exit 0), medium from 25 to below 60 (exit 2)
 This shell example requires `jq` and handles nonzero scan results even with `set -e`. Keep any reports containing prompt excerpts private.
 
 ```sh
-status=0
-report=$(llm-guard-cli scan --file examples/chat.txt --json) || status=$?
+scan_status=0
+report=$(llm-guard-cli scan --file examples/chat.txt --json) || scan_status=$?
 band=$(printf '%s\n' "$report" | jq -er '.risk_band') || exit 1
-case "$status/$band" in
+case "$scan_status/$band" in
   0/low)    echo "Low score" ;;
   2/medium) echo "Review the prompt" ; exit 2 ;;
   3/high)   echo "High score" ; exit 3 ;;
@@ -87,7 +87,7 @@ llm-guard-cli health --provider openai --dry-run
 llm-guard-cli scan --file examples/prompt_safe.txt --with-llm --provider openai
 ```
 
-`health` without `--dry-run` makes a live call for each selected provider. Specify `--provider` to check just one. Without that flag, health checks use configured profiles or the provider environment variable.
+`health` without `--dry-run` makes a live call for each selected provider. Specify `--provider` to check just one. When a shared environment key would be used in a multi-profile live check, the CLI requires a single provider. Otherwise, health checks use configured profiles or the provider environment variable.
 
 ### Configuration
 
@@ -109,6 +109,6 @@ See the [example YAML](../llm_providers.example.yaml). The CLI reads `llm_provid
 
 ### Troubleshooting
 
-- If the report says `unknown`, the provider returned an empty or unparseable response. Some provider failures return an error instead. Verify your provider, endpoint and model.
+- If the report says `unknown`, the provider returned an empty or unparseable response. If a live call fails, the CLI warns on stderr and returns the local scan with a null verdict. Invalid provider configuration fails before scanning. Verify your provider, endpoint and model.
 - `--debug` may log raw model responses to stderr. Use synthetic inputs for troubleshooting. See [data handling](SECURITY.md).
 - For a local-only scan, omit `--with-llm`. To list the compiled rules, use `llm-guard-cli list-rules`.

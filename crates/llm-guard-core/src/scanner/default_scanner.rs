@@ -19,6 +19,12 @@ const MAX_EXCERPT_CHARS: usize = 240;
 pub struct DefaultScanner<R: RuleRepository> {
     rule_repo: Arc<R>,
     config: RiskConfig,
+    prepared: Option<CompiledRules>,
+}
+
+struct CompiledRules {
+    keywords: Option<(AhoCorasick, Vec<Rule>)>,
+    patterns: Vec<(Regex, Rule)>,
 }
 
 impl<R: RuleRepository> DefaultScanner<R> {
@@ -27,7 +33,26 @@ impl<R: RuleRepository> DefaultScanner<R> {
     }
 
     pub fn with_config(rule_repo: Arc<R>, config: RiskConfig) -> Self {
-        Self { rule_repo, config }
+        Self {
+            rule_repo,
+            config,
+            prepared: None,
+        }
+    }
+
+    /// Validate and freeze a snapshot of the rules, e.g. before tailing a log.
+    /// Without this call, scans keep consulting the repository for updates.
+    pub async fn prepare(mut self) -> Result<Self> {
+        self.prepared = Some(self.compile_rules().await?);
+        Ok(self)
+    }
+
+    async fn compile_rules(&self) -> Result<CompiledRules> {
+        let rules = self.rule_repo.load_rules().await?;
+        Ok(CompiledRules {
+            keywords: Self::compile_keyword_automaton(&rules)?,
+            patterns: Self::compile_regex_rules(&rules)?,
+        })
     }
 
     fn compile_keyword_automaton(rules: &[Rule]) -> Result<Option<(AhoCorasick, Vec<Rule>)>> {
@@ -136,14 +161,19 @@ where
 {
     #[instrument(name = "scan_text", skip(self, input), fields(input_len = input.len()))]
     async fn scan(&self, input: &str) -> Result<ScanReport> {
-        let rules = self.rule_repo.load_rules().await?;
-        let keyword_automaton = Self::compile_keyword_automaton(&rules)?;
-        let regex_rules = Self::compile_regex_rules(&rules)?;
+        let current;
+        let compiled = match &self.prepared {
+            Some(prepared) => prepared,
+            None => {
+                current = self.compile_rules().await?;
+                &current
+            }
+        };
 
         let mut findings = Vec::new();
         let masked = once_cell::unsync::Lazy::new(|| crate::privacy::mask_sensitive(input));
 
-        if let Some((automaton, keyword_rules)) = keyword_automaton {
+        if let Some((automaton, keyword_rules)) = &compiled.keywords {
             trace!(count = keyword_rules.len(), "scanning keyword rules");
             for mat in automaton.find_iter(input) {
                 let pattern_idx = mat.pattern();
@@ -154,7 +184,7 @@ where
             }
         }
 
-        for (regex, rule) in regex_rules.iter() {
+        for (regex, rule) in &compiled.patterns {
             trace!(rule_id = %rule.id, "scanning regex rule");
             for capture in regex.find_iter(input) {
                 let span = (capture.start(), capture.end());

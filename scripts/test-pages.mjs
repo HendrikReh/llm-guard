@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import init, { scan } from "../dist/scanner.js";
+import init, { max_input_chars, scan } from "../dist/scanner.js";
 
 const html = readFileSync("dist/index.html", "utf8");
 const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
@@ -16,6 +16,7 @@ for (const [, id] of readFileSync("dist/app.js", "utf8").matchAll(/byId\("([^"]+
 }
 
 await init({ module_or_path: readFileSync("dist/scanner_bg.wasm") });
+assert.equal(max_input_chars(), 4096);
 const cli = join(process.env.CARGO_TARGET_DIR ?? "target", "debug", "llm-guard-cli");
 for (const input of [
   ...["safe", "suspicious", "malicious"].map(name =>
@@ -28,5 +29,5 @@ for (const input of [
   assert.ok([0, 2, 3].includes(result.status), result.error?.message ?? result.stderr);
   assert.deepEqual(JSON.parse(await scan(input)), JSON.parse(result.stdout));
 }
-await assert.rejects(scan("a".repeat(4097)), /4,096/);
+await assert.rejects(scan("a".repeat(4097)), /size limit/);
 console.log("Browser and CLI reports agree. Browser size limit passed.");

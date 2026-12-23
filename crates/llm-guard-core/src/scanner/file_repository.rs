@@ -28,6 +28,13 @@ impl FileRuleRepository {
         }
     }
 
+    pub fn source_label(&self) -> String {
+        self.base_path.as_deref().map_or_else(
+            || "bundled rules".to_owned(),
+            |dir| dir.display().to_string(),
+        )
+    }
+
     fn read_pack(&self, name: &str, bundled: &'static str) -> Result<Option<Cow<'static, str>>> {
         let Some(dir) = &self.base_path else {
             return Ok(Some(Cow::Borrowed(bundled)));
@@ -117,11 +124,10 @@ impl RuleRepository for FileRuleRepository {
             let mut rules = self.load_keywords(&mut seen)?;
             rules.extend(self.load_patterns(&mut seen)?);
             if rules.is_empty() {
-                let source = self.base_path.as_deref().map_or_else(
-                    || "the bundled pack".to_string(),
-                    |dir| dir.display().to_string(),
+                anyhow::bail!(
+                    "no rules in {}: supply keywords.txt or patterns.json",
+                    self.source_label()
                 );
-                anyhow::bail!("no rules in {source}: supply keywords.txt or patterns.json");
             }
             Ok::<_, anyhow::Error>(rules)
         })?;
