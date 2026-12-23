@@ -111,17 +111,21 @@ impl ProviderKind {
     }
 }
 
-/// Limit the user text sent to a provider. Serializing full findings here would
-/// reintroduce excerpts from anywhere in the input, past the 800-character cap.
+/// Maximum number of characters shared from the start of the masked input.
+pub const MAX_PROVIDER_EXCERPT_CHARS: usize = 800;
+/// Maximum number of matches whose metadata is shared with a provider.
+pub const MAX_PROVIDER_FINDINGS: usize = 8;
+
+/// Serializing full findings would include text from beyond the excerpt limit.
 fn scan_context(input: &str, report: &ScanReport) -> String {
     let excerpt: String = crate::privacy::mask_sensitive(input)
         .chars()
-        .take(800)
+        .take(MAX_PROVIDER_EXCERPT_CHARS)
         .collect();
     let findings: Vec<_> = report
         .findings
         .iter()
-        .take(8)
+        .take(MAX_PROVIDER_FINDINGS)
         .map(|finding| {
             serde_json::json!({
                 "rule_id": finding.rule_id.chars().take(64).collect::<String>(),

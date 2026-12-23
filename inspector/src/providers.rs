@@ -5,15 +5,18 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         h_flex,
         input::{Input, InputState},
-        v_flex, ActiveTheme, Disableable, Selectable, Sizable,
+        v_flex, ActiveTheme, Disableable, Placement, Selectable, Sizable,
     },
     div,
     prelude::*,
-    px, App, Context, Div, Entity, FontWeight, Window,
+    px, App, Context, Div, Entity, FontWeight, SharedString, Window,
 };
 use llm_guard_core::{
     build_client,
-    llm::{ProviderKind, ProviderProfile, ProviderProfiles},
+    llm::{
+        ProviderKind, ProviderProfile, ProviderProfiles, MAX_PROVIDER_EXCERPT_CHARS,
+        MAX_PROVIDER_FINDINGS,
+    },
     LlmVerdict, ScanReport,
 };
 use std::path::PathBuf;
@@ -298,6 +301,27 @@ impl Providers {
         self.profiles
             .get(self.profiles.default_provider.as_deref()?)
     }
+
+    fn active_kind(&self) -> Option<ProviderKind> {
+        ProviderKind::from_provider(self.active()?.provider_name()).ok()
+    }
+
+    pub fn privacy_notice(&self) -> SharedString {
+        const LOCAL: &str = "Scans run locally. History stays in memory on this device.";
+        if self.active_kind() == Some(ProviderKind::Noop) {
+            return format!("{LOCAL}\nWith Noop selected, “Send masked excerpt” sends nothing.")
+                .into();
+        }
+        format!(
+            "{LOCAL}\n\n\
+             “Send masked excerpt” shares the start of the masked\n\
+             prompt (up to {MAX_PROVIDER_EXCERPT_CHARS} characters) with your provider.\n\
+             It also sends the risk score and level, plus rule IDs,\n\
+             positions and weights for up to {MAX_PROVIDER_FINDINGS} matches.\n\n\
+             Short prompts may be sent in full. Masking can miss secrets."
+        )
+        .into()
+    }
 }
 
 impl Inspector {
@@ -468,7 +492,7 @@ impl Inspector {
             .child(v_flex().flex_1().min_w_0().child(form).child(actions))
     }
 
-    pub fn provider_action(&self, cx: &mut Context<Self>) -> Div {
+    pub fn provider_action(&self, privacy: SharedString, cx: &mut Context<Self>) -> Div {
         let state = &self.providers;
         let mut section = v_flex()
             .gap_2()
@@ -488,14 +512,11 @@ impl Inspector {
                     })),
             );
         };
+        let kind = state.active_kind();
         let endpoint = profile
             .endpoint
             .as_deref()
-            .or_else(|| {
-                ProviderKind::from_provider(profile.provider_name())
-                    .ok()?
-                    .default_endpoint()
-            })
+            .or_else(|| kind?.default_endpoint())
             .unwrap_or("No network");
         section = section
             .child(format!(
@@ -509,20 +530,18 @@ impl Inspector {
                     .text_color(cx.theme().muted_foreground)
                     .child(endpoint.to_owned()),
             )
-            .when(
-                ProviderKind::from_provider(profile.provider_name()).ok()
-                    == Some(ProviderKind::Hermes),
-                |el| {
-                    el.child(
-                        div()
-                            .text_color(cx.theme().warning)
-                            .child("Use a trusted Hermes instance with agent tools disabled."),
-                    )
-                },
-            )
+            .when(kind == Some(ProviderKind::Hermes), |el| {
+                el.child(
+                    div()
+                        .text_color(cx.theme().warning)
+                        .child("Use a trusted Hermes instance with agent tools disabled."),
+                )
+            })
             .child(
                 Button::new("ask")
                     .small()
+                    .tooltip(privacy)
+                    .tooltip_placement(Placement::Left)
                     .disabled(state.busy)
                     .label(if state.busy {
                         "Waiting…"
@@ -596,6 +615,53 @@ fn review(profile: ProviderProfile, text: &str, report: &ScanReport) -> Result<L
 mod tests {
     use super::*;
     use gpui_kit::{test::TestWindowExt, TestAppContext, WindowOptions};
+
+    #[gpui_kit::test]
+    fn privacy_descriptions_follow_the_active_provider(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("providers.yaml");
+        let (handle, view) = cx.update(|cx| {
+            crate::init_app(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Inspector::new(None, config, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let footer = window.find("scan-privacy");
+            let notice = footer.description().unwrap();
+            for detail in [
+                "locally",
+                "800 characters",
+                "risk score",
+                "8 matches",
+                "miss secrets",
+            ] {
+                assert!(notice.contains(detail), "missing {detail}");
+            }
+            window.click("setup", cx);
+            window.click("save-profile", cx);
+            window.click("inspect", cx);
+            assert_eq!(window.find("ask").description(), Some(notice));
+            window.hover("ask", cx);
+            window.hover("scan-privacy", cx);
+            assert!(!view.read(cx).providers.busy);
+
+            window.click("providers", cx);
+            let noop = PRESETS.iter().position(|p| p.1 == "noop").unwrap();
+            window.click(("preset", noop), cx);
+            window.click("save-profile", cx);
+            window.click("inspect", cx);
+            let offline = window.find("ask");
+            assert!(offline.description().unwrap().contains("sends nothing"));
+            assert_eq!(
+                window.find("scan-privacy").description(),
+                offline.description()
+            );
+        })
+        .unwrap();
+    }
 
     #[gpui_kit::test]
     fn edit_reload_and_delete_named_profiles(cx: &mut TestAppContext) {

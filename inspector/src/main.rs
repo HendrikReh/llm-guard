@@ -13,12 +13,13 @@ use gpui_kit::{
         diff::{Diff, DiffState},
         h_flex,
         input::{Editor, EditorState, InputEvent, TextDecoration, TextDecorationCollection},
+        tooltip::Tooltip,
         v_flex, ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable,
     },
     div,
     prelude::*,
-    px, size, App, Bounds, Context, Div, Entity, FontWeight, Hsla, KeyBinding, TitlebarOptions,
-    Window, WindowBounds, WindowOptions,
+    px, size, App, Bounds, Context, Div, Entity, FontWeight, Hsla, KeyBinding, Role,
+    TestSupportExt, TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 use llm_guard_core::{RiskBand, RiskThresholds, ScanReport};
 
@@ -433,6 +434,7 @@ impl Render for Inspector {
         if self.providers.open {
             return frame.child(self.settings_panel(cx));
         }
+        let privacy = self.providers.privacy_notice();
         let mut panel = v_flex()
             .id("report")
             .overflow_y_scroll()
@@ -451,7 +453,7 @@ impl Render for Inspector {
         if let Some(revision) = current {
             panel = panel
                 .child(self.report_panel(&revision.report, cx))
-                .child(self.provider_action(cx));
+                .child(self.provider_action(privacy.clone(), cx));
         } else {
             let message = if length > MAX_CHARS {
                 "Use the CLI for prompts over 4096 characters."
@@ -487,9 +489,19 @@ impl Render for Inspector {
                     .bg(cx.theme().muted)
                     .text_color(cx.theme().muted_foreground)
                     .child(
-                        div()
+                        h_flex()
+                            .id("scan-privacy")
+                            .role(Role::Label)
+                            .aria_label("Local scanner")
+                            .aria_description(privacy.clone())
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(privacy.clone()).build(window, cx)
+                            })
+                            .gap_1()
                             .text_color(cx.theme().primary)
-                            .child("●   Local scanner"),
+                            .child("●   Local scanner")
+                            .child(Icon::new(IconName::Info).xsmall())
+                            .test_support(),
                     )
                     .child("Session only    ·    UTF-8"),
             )
