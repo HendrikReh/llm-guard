@@ -96,6 +96,26 @@ async function analyze() {
   }
 }
 
+const privacy = byId("privacy");
+const tip = byId("scan-privacy");
+const showTip = () => { tip.hidden = false; };
+const hideTip = () => { tip.hidden = true; };
+privacy.addEventListener("pointerenter", event => {
+  if (event.pointerType === "mouse") showTip();
+});
+privacy.addEventListener("pointerleave", event => {
+  if (event.pointerType === "mouse" && !privacy.querySelector(":focus-visible")) hideTip();
+});
+privacy.addEventListener("focusin", showTip);
+privacy.addEventListener("focusout", hideTip);
+privacy.addEventListener("click", showTip);
+document.addEventListener("pointerdown", event => {
+  if (!privacy.contains(event.target)) hideTip();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") hideTip();
+});
+
 input.addEventListener("input", updateInput);
 input.addEventListener("keydown", event => {
   if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {

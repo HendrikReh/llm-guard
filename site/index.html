@@ -99,7 +99,13 @@
     <section class="wrap" id="scanner" aria-labelledby="scanner-title">
       <div class="section-title">
         <h2 id="scanner-title">Try a prompt</h2>
-        <p class="local"><svg width="15" height="16" viewBox="0 0 16 17" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2.5" y="7" width="11" height="8" rx="2"/><path d="M5 7V5a3 3 0 0 1 6 0v2M8 10v2"/></svg>Scans run in your browser</p>
+        <div id="privacy">
+          <button type="button" class="local" aria-describedby="scan-privacy">
+            <svg width="15" height="16" viewBox="0 0 16 17" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2.5" y="7" width="11" height="8" rx="2"/><path d="M5 7V5a3 3 0 0 1 6 0v2M8 10v2"/></svg>
+            Scans run in your browser
+          </button>
+          <span id="scan-privacy" role="tooltip" hidden>The scanner runs locally on your device using WebAssembly. This site never uploads or stores your prompts.</span>
+        </div>
       </div>
       <div class="console">
         <div class="editor">

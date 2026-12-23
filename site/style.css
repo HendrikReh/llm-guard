@@ -141,11 +141,34 @@ em { color: var(--mint); font-style: normal }
 .primary:hover:enabled, a.primary:hover { color: var(--on-mint); background: var(--hover) }
 .secondary:hover, .github:hover, .samples button:hover { border-color: var(--mint) }
 .section-title, .report-head { justify-content: space-between; gap: 14px }
-.section-title { margin-bottom: 18px }
+.section-title { position: relative; margin-bottom: 18px }
 h2 { font-size: clamp(1.6rem, 2.5vw, 2.15rem); line-height: 1.22; letter-spacing: -.028em }
 h3 { font-weight: 600; font-size: 1.03rem; letter-spacing: -.02em }
-.local { color: var(--muted); font-size: .86rem; gap: 8px }
+#privacy { display: flex; align-self: stretch }
+.local {
+  gap: 8px;
+  min-height: 32px;
+  color: var(--muted);
+  font-size: .86rem;
+  text-decoration: underline dotted;
+  text-underline-offset: .25em;
+}
+.local:hover, .local:focus-visible { color: var(--mint) }
 .local svg { color: var(--mint) }
+#scan-privacy {
+  position: absolute;
+  z-index: 1;
+  top: 100%;
+  right: 0;
+  width: min(19rem, 100%);
+  padding: 12px 15px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+  box-shadow: 0 6px 24px #0002;
+  font-size: .875rem;
+  line-height: 1.5;
+}
 .console, .terminal {
   border-radius: 15px;
   border: 1px solid var(--border);
