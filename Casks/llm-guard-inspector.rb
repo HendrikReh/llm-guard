@@ -8,6 +8,7 @@ cask "llm-guard-inspector" do
   homepage "https://github.com/HendrikReh/llm-guard"
 
   depends_on arch: :arm64
+  depends_on :macos
 
   app "LLM-Guard Inspector.app"
 
