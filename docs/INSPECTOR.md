@@ -21,7 +21,7 @@ The sun or moon in the toolbar changes the whole app. Inspector follows your OS 
 1. Open **Providers**. Choose a preset under **New profile**, or select a saved name to edit it. Use distinct names for different models on the same server.
 2. Check the provider ID, model and base URL. Use the model ID your server actually lists. For authentication, enter the **name** of a variable available to the app in **API key variable**, or enter a literal key in **API key**. Leave both blank for a server without authentication.
 3. Choose **Validate** to check local settings without making a network request. **Save & use** writes the profile and selects it. **Unset default** keeps the saved profiles. **Reload** discards unsaved form edits and reads changes made in a text editor. **Delete** needs a second click.
-4. Return to **Inspect**. Scanning stays local. Review the model and destination, then choose **Send masked excerpt** only for text you are willing to share. A model response never changes the rule score. Edits invalidate any pending result.
+4. Return to **Inspect**. Hover over **Local scanner** or **Send masked excerpt** to see what stays local and what the selected provider receives. Check the model and destination before sending. A model response never changes the rule score. Edits invalidate any pending result.
 
 ![Provider editor in light mode](inspector-providers.png)
 
@@ -74,4 +74,4 @@ Ollama, oMLX, Hermes and OpenRouter use Chat Completions. Supply a server root, 
 - Prefer `api_key_env`. Only the variable name is stored. The app uses that exact variable and ignores generic CLI overrides. See the [CLI precedence rules](USAGE.md#optional-providers).
 - A literal `api_key` is masked on screen and **stored as plaintext**. Keep the file private and out of Git. The app writes a private temporary file and replaces the target atomically. Saving normalizes YAML and removes comments. A changed configuration must be reloaded before saving.
 - Use only a trusted configuration file and check the destination. A gateway on localhost may call another provider or run agent tools. Keep agent tools disabled when handling untrusted text. The Inspector cannot enforce server policy.
-- Optional requests contain a best-effort masked excerpt of at most 800 characters and limited scan metadata. Read [data handling](SECURITY.md) before sharing prompts.
+- Scans run locally and revision history stays in memory. **Send masked excerpt** shares the first 800 characters of the masked prompt or the entire masked prompt if shorter. The provider also receives the risk score and level, plus rule IDs, positions and weights for up to eight matches. [Masking can miss secrets](SECURITY.md).
