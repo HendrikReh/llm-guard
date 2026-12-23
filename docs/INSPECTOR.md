@@ -27,15 +27,17 @@ The sun or moon in the toolbar changes the whole app. Inspector follows your OS 
 
 ## Review a request before sending
 
-Choose **Send masked excerpt** to open a local preview. Check the profile, model, full destination URL and retry limit at the top. Opening the preview and switching tabs make no network requests.
+Choose **Send masked excerpt** to open a local preview. Check the profile, model, full destination URL and retry limit at the top. Opening the preview, editing and switching tabs make no network requests.
 
 | Tab | What to check |
 | --- | --- |
-| **Masked excerpt** | The exact text after masking, its character count and whether it was cut short. Short prompts can appear in full. |
-| **Scan details** | The risk score, risk band and up to eight matches with rule IDs, byte ranges in the original prompt and weights. |
-| **Request JSON** | The complete HTTP request body, including model instructions and provider options. Authentication header values stay hidden. |
+| **Masked excerpt** | Edit the text for this request only. Inspector starts with the first 800 characters of the masked prompt or the full prompt if shorter. **Restore** brings back that initial excerpt. |
+| **Scan details** | The original risk score, risk band and up to eight matches with rule IDs, byte ranges and weights. Editing the excerpt leaves these unchanged. |
+| **Request JSON** | The complete, read-only request body updates with the excerpt. It includes the model instructions and provider options. Authentication header values stay hidden. |
 
-Choose **Cancel** or press **Escape** to discard the request. If you see a secret, edit the original prompt and scan again. [Masking can miss secrets](SECURITY.md).
+For example, replace a customer name with `[customer]`, then open **Request JSON** to check the replacement. If an edit introduces a recognized secret, choose **Apply masking** or remove the sensitive text before confirming. Shorten edits over 800 characters to continue. Inspector never silently cuts an edit short. [Masking can miss secrets](SECURITY.md).
+
+**Cancel** or **Escape** discards your edits. Your original prompt and scan history stay unchanged. To update the findings, edit the main prompt and scan again.
 
 **Confirm & send** sends the exact JSON shown. Retries reuse that body. Inspector rejects a stale preview if the scan or provider changes. The model response leaves the local score unchanged. With **Noop**, choose **Run offline** to keep everything local.
 
@@ -88,4 +90,4 @@ Ollama, oMLX, Hermes and OpenRouter use Chat Completions. Supply a server root, 
 - Prefer `api_key_env`. Only the variable name is stored. The app uses that exact variable and ignores generic CLI overrides. See the [CLI precedence rules](USAGE.md#optional-providers).
 - A literal `api_key` is masked on screen and **stored as plaintext**. Keep the file private and out of Git. The app writes a private temporary file and replaces the target atomically. Saving normalizes YAML and removes comments. A changed configuration must be reloaded before saving.
 - Use only a trusted configuration file and check the destination. A gateway on localhost may call another provider or run agent tools. Keep agent tools disabled when handling untrusted text. The Inspector cannot enforce server policy.
-- Scans run locally and revision history stays in memory. A confirmed request includes at most the first 800 characters of the masked prompt. The provider can also receive match positions beyond that excerpt. Inspector excludes the text of individual findings.
+- Scans run locally and revision history stays in memory. A confirmed request includes up to 800 characters of the reviewed excerpt. Even if you clear the excerpt, the provider receives the original scan details, including match positions. Inspector excludes the text of individual findings.

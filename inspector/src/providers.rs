@@ -316,10 +316,10 @@ impl Providers {
         }
         format!(
             "{LOCAL}\n\n\
-             “Send masked excerpt” opens a preview. After you confirm,\n\
-             your provider receives up to {MAX_PROVIDER_EXCERPT_CHARS} characters from the start\n\
-             of the masked prompt, the risk score and level, plus rule IDs,\n\
-             positions and weights for up to {MAX_PROVIDER_FINDINGS} matches.\n\n\
+             “Send masked excerpt” opens an editable preview.\n\
+             After you confirm, your provider receives the excerpt\n\
+             (up to {MAX_PROVIDER_EXCERPT_CHARS} characters) and the original scan’s risk score,\n\
+             level, rule IDs, positions and weights for up to {MAX_PROVIDER_FINDINGS} matches.\n\n\
              Short prompts may be sent in full. Masking can miss secrets."
         )
         .into()
@@ -622,6 +622,7 @@ mod tests {
             let notice = footer.description().unwrap();
             for detail in [
                 "locally",
+                "editable preview",
                 "800 characters",
                 "risk score",
                 "8 matches",

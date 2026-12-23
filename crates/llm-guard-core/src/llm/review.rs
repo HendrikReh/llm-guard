@@ -5,19 +5,19 @@ use super::{
     MAX_PROVIDER_EXCERPT_CHARS, MAX_PROVIDER_FINDINGS,
 };
 use crate::scanner::{LlmVerdict, RiskBand, ScanReport, Span};
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use reqwest::{header::CONTENT_TYPE, Client, Request, RequestBuilder};
 use serde::Serialize;
 use std::time::Duration;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct ReviewFinding {
     pub rule_id: String,
     pub span: Span,
     pub weight: f32,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct ReviewData {
     pub input_excerpt: String,
     pub score: f32,
@@ -56,10 +56,21 @@ impl ReviewData {
     }
 }
 
-pub(super) enum ResponseFormat {
+pub(super) enum ReviewFormat {
     Chat,
     Gemini,
-    Rig(ProviderKind),
+    Rig(ProviderKind, Box<rig::completion::CompletionRequest>),
+}
+
+impl ReviewFormat {
+    fn encode(&self, model: &str, data: &ReviewData) -> Result<String> {
+        let context = data.json();
+        match self {
+            Self::Chat => openai::encode(model, context),
+            Self::Gemini => gemini::encode(context),
+            Self::Rig(kind, template) => rig_adapter::encode(*kind, model, template, context),
+        }
+    }
 }
 
 /// A single-use POST. Only the safe display fields are public. In particular,
@@ -70,7 +81,7 @@ pub struct PreparedReview {
     body: String,
     http: Client,
     request: Request,
-    format: ResponseFormat,
+    format: ReviewFormat,
     max_retries: u32,
 }
 
@@ -103,13 +114,12 @@ impl PreparedReview {
     pub(super) fn new(
         data: ReviewData,
         model: String,
-        format: ResponseFormat,
+        format: ReviewFormat,
         http: Client,
         request: RequestBuilder,
-        payload: &impl Serialize,
         max_retries: u32,
     ) -> Result<Self> {
-        let body = serde_json::to_string_pretty(payload)?;
+        let body = format.encode(&model, &data)?;
         let request = request.header(CONTENT_TYPE, "application/json").build()?;
         Ok(Self {
             data,
@@ -120,6 +130,31 @@ impl PreparedReview {
             format,
             max_retries,
         })
+    }
+
+    /// Edit only the excerpt. Keep the original scan metadata, URL, credentials
+    /// and model. Publish the new data and wire body together, or neither.
+    pub fn set_excerpt(&mut self, text: &str) -> Result<()> {
+        let limit = MAX_PROVIDER_EXCERPT_CHARS;
+        ensure!(
+            text.chars().nth(limit).is_none(),
+            "Shorten the excerpt to {limit} characters."
+        );
+        let masked = crate::privacy::mask_sensitive(text);
+        // A non-ASCII secret expands to one asterisk per byte when masked.
+        ensure!(
+            masked.chars().nth(limit).is_none(),
+            "Shorten the excerpt to {limit} characters after masking."
+        );
+        if self.data.input_excerpt != masked {
+            let data = ReviewData {
+                input_excerpt: masked.into_owned(),
+                ..self.data.clone()
+            };
+            self.body = self.format.encode(&self.model, &data)?;
+            self.data = data;
+        }
+        Ok(())
     }
 
     pub fn data(&self) -> &ReviewData {
@@ -165,14 +200,14 @@ impl PreparedReview {
                 Ok(response) if response.status().is_success() => break response,
                 Ok(response) => {
                     let status = response.status();
-                    let retryable = matches!(self.format, ResponseFormat::Gemini)
+                    let retryable = matches!(self.format, ReviewFormat::Gemini)
                         || status.is_server_error()
                         || status.as_u16() == 429;
                     if remaining == 0 || !retryable {
                         let api = match self.format {
-                            ResponseFormat::Chat => "Chat completions",
-                            ResponseFormat::Gemini => "Gemini",
-                            ResponseFormat::Rig(_) => "Model",
+                            ReviewFormat::Chat => "Chat completions",
+                            ReviewFormat::Gemini => "Gemini",
+                            ReviewFormat::Rig(..) => "Model",
                         };
                         bail!("{api} API error ({status})");
                     }
@@ -188,9 +223,9 @@ impl PreparedReview {
         };
 
         match self.format {
-            ResponseFormat::Chat => openai::decode(response).await,
-            ResponseFormat::Gemini => gemini::decode(response).await,
-            ResponseFormat::Rig(kind) => rig_adapter::decode(response, kind, &self.model).await,
+            ReviewFormat::Chat => openai::decode(response).await,
+            ReviewFormat::Gemini => gemini::decode(response).await,
+            ReviewFormat::Rig(kind, _) => rig_adapter::decode(response, kind, &self.model).await,
         }
     }
 }
@@ -231,6 +266,31 @@ mod tests {
             None,
             ScoreBreakdown::default(),
         )
+    }
+
+    #[test]
+    fn excerpt_edits_mask_new_secrets_and_reject_overflow_without_truncating() {
+        let config = settings("ollama", "http://localhost".into());
+        let mut review = PreparedReview::prepare(&config, "original", &report())
+            .unwrap()
+            .unwrap();
+        review.set_excerpt("").unwrap();
+        assert!(review.data().input_excerpt.is_empty());
+        assert_eq!(review.data().top_findings.len(), MAX_PROVIDER_FINDINGS);
+        assert!(!review.body().contains("original"));
+        review.set_excerpt("revised user@example.org").unwrap();
+        assert_eq!(review.data().input_excerpt, "revised ****************");
+        assert!(!review.body().contains("example.org"));
+        let limit = "🦀".repeat(MAX_PROVIDER_EXCERPT_CHARS);
+        review.set_excerpt(&limit).unwrap();
+        let previous = review.body().to_owned();
+        assert!(review.set_excerpt(&format!("{limit}x")).is_err());
+        // The text fits before masking, but the mask expands each UTF-8 byte.
+        assert!(review
+            .set_excerpt(&format!("password='{}'", "é".repeat(400)))
+            .is_err());
+        assert_eq!(review.data().input_excerpt, limit);
+        assert_eq!(review.body(), previous);
     }
 
     #[test]
@@ -301,7 +361,7 @@ mod tests {
             let server = MockServer::start();
             let config = settings(provider, server.base_url());
             let prompt = format!("🦀\nuser@example.org \"quoted\" {}outside", "a".repeat(900));
-            let review = PreparedReview::prepare(&config, &prompt, &report())
+            let mut review = PreparedReview::prepare(&config, &prompt, &report())
                 .unwrap()
                 .unwrap();
             let data = review.data();
@@ -328,6 +388,23 @@ mod tests {
             assert!(review
                 .url()
                 .starts_with(&format!("{}{path}", server.base_url())));
+            let destination = review.url().to_owned();
+            let original = review.body().to_owned();
+            let original_excerpt = data.input_excerpt.clone();
+            let edit = "Revised 🦀\n\"quoted\" \\ path\nnew@example.org";
+            review.set_excerpt(edit).unwrap();
+            let expected = PreparedReview::prepare(&config, edit, &report())
+                .unwrap()
+                .unwrap();
+            assert_ne!(review.body(), original);
+            assert!(review.body().contains("Revised"));
+            assert!(!review.body().contains("example.org"));
+            assert_eq!(review.body(), expected.body(), "{provider}");
+            review.set_excerpt(&original_excerpt).unwrap();
+            assert_eq!(review.body(), original);
+            review.set_excerpt(edit).unwrap();
+            assert_eq!(review.url(), destination);
+            assert_eq!(review.body(), expected.body());
             let answer = r#"{"label":"safe","rationale":"test","mitigation":"none"}"#;
             let response = match provider {
                 "openai" => {

@@ -1,4 +1,4 @@
-use super::{review::ResponseFormat, PreparedReview, ReviewData, SYSTEM_PROMPT};
+use super::{review::ReviewFormat, PreparedReview, ReviewData, SYSTEM_PROMPT};
 use super::{LlmClient, LlmSettings, ProviderKind};
 use crate::scanner::{LlmVerdict, ScanReport};
 use anyhow::{anyhow, bail, Context, Result};
@@ -66,22 +66,6 @@ impl OpenAiClient {
     }
 
     pub(super) fn prepare(&self, data: ReviewData) -> Result<PreparedReview> {
-        let payload = ChatCompletionRequest {
-            model: self.model.clone(),
-            messages: vec![
-                ChatMessage {
-                    role: "system",
-                    content: SYSTEM_PROMPT.to_string(),
-                },
-                ChatMessage {
-                    role: "user",
-                    content: data.json(),
-                },
-            ],
-            temperature: 0.1,
-            max_tokens: 200,
-        };
-
         let mut request = self.http.post(&self.url);
         if !self.api_key.is_empty() {
             request = request.bearer_auth(&self.api_key);
@@ -89,13 +73,31 @@ impl OpenAiClient {
         PreparedReview::new(
             data,
             self.model.clone(),
-            ResponseFormat::Chat,
+            ReviewFormat::Chat,
             self.http.clone(),
             request,
-            &payload,
             self.max_retries,
         )
     }
+}
+
+pub(super) fn encode(model: &str, context: String) -> Result<String> {
+    let payload = ChatCompletionRequest {
+        model: model.to_owned(),
+        messages: vec![
+            ChatMessage {
+                role: "system",
+                content: SYSTEM_PROMPT.to_string(),
+            },
+            ChatMessage {
+                role: "user",
+                content: context,
+            },
+        ],
+        temperature: 0.1,
+        max_tokens: 200,
+    };
+    Ok(serde_json::to_string_pretty(&payload)?)
 }
 
 #[async_trait]
