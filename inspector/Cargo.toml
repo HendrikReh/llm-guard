@@ -1,0 +1,22 @@
+[package]
+name = "llm-guard-inspector"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Keep the desktop toolkit out of the CLI, browser and library dependency graph.
+[workspace]
+
+[dependencies]
+dirs = "6"
+futures = "0.3"
+similar = "2.7"
+gpui-kit = "0.11.0"
+llm-guard-core = { path = "../crates/llm-guard-core" }
+
+[dev-dependencies]
+gpui-kit = { version = "0.11.0", features = ["test-support"] }
+
+[profile.dev]
+debug = 0
