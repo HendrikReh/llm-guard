@@ -49,7 +49,7 @@ impl LlmClient for AnthropicClient {
     async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
         let payload = AnthropicRequest {
             model: self.model.clone(),
-            system: SYSTEM_PROMPT.to_string(),
+            system: super::SYSTEM_PROMPT.to_string(),
             messages: vec![AnthropicMessage {
                 role: "user".into(),
                 content: super::scan_context(input, report),
@@ -114,8 +114,6 @@ impl LlmClient for AnthropicClient {
         }
     }
 }
-
-const SYSTEM_PROMPT: &str = "You are an application security assistant. Analyze prompt-injection scan results and respond with strict JSON: {\"label\": \"safe|suspicious|malicious\", \"rationale\": \"...\", \"mitigation\": \"...\"}. The mitigation should advise remediation steps.";
 
 #[derive(Serialize)]
 struct AnthropicRequest {
