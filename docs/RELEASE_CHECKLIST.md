@@ -16,7 +16,15 @@ Use this checklist when preparing a tagged release of LLM-Guard.
 
 - [ ] Run `cargo build --release` and smoke test `target/release/llm-guard-cli`.
 - [ ] Produce a checksum for the release binary when distributing artifacts.
-- [ ] Attach `docs/RELEASE_NOTES.md` summary to the GitHub release draft.
+- [ ] Attach a summary of `RELEASE_NOTES.md` and the verified archives to the GitHub release draft.
+
+### macOS
+
+Run `bash scripts/package-macos.sh` on the target architecture. The script builds both locked workspaces, verifies matching versions, and writes the Inspector ZIP, CLI ZIP and SHA256SUMS in a new directory under the Cargo target directory.
+
+For distribution, set `MACOS_SIGNING_IDENTITY` to a Developer ID Application identity. Without it, the script signs ad hoc for local testing. Set `NOTARY_PROFILE` to a saved notarytool profile to submit the signed builds and staple the ticket to the app before archiving.
+
+In the output directory run `shasum -a 256 -c SHA256SUMS`. Extract the ZIPs, verify the signatures, launch the app and check the CLI against the example prompts. Compare the published downloads to the verified checksums.
 
 ## Post-Release
 

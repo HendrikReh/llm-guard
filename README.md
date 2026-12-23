@@ -90,7 +90,7 @@ A CLI syntax error can also exit with `2`. Check for a valid JSON report before 
 
 ## Native desktop app
 
-Run the [GPUI Inspector](docs/INSPECTOR.md) from the repository root on macOS.
+On Apple Silicon, download the Inspector ZIP from [GitHub Releases](https://github.com/HendrikReh/llm-guard/releases/latest), extract it and move **LLM-Guard Inspector** to Applications. To run the [GPUI Inspector](docs/INSPECTOR.md) from source on macOS, use the repository root.
 
 ```sh
 cargo run --locked --manifest-path inspector/Cargo.toml
@@ -98,7 +98,7 @@ cargo run --locked --manifest-path inspector/Cargo.toml
 
 Click a finding to select its text, edit the prompt and choose **Compare** after rescanning. The sun and moon switch between light and dark themes. **Providers** manages the same [YAML profiles](llm_providers.example.yaml) as the CLI. Local scans run independently of optional model requests.
 
-In **Providers**, set the **Masked excerpt limit** and **Include scan details by default** for each profile, then choose **Save & use**. The CLI reads the same [YAML settings](docs/INSPECTOR.md#configure-the-same-profiles-in-yaml). The defaults are `max_excerpt_chars: 800` and `include_scan_details: true`.
+In **Providers**, set **Masked excerpt limit**, **Max findings** and **Include scan details by default** for each profile, then choose **Save & use**. The CLI reads the same [YAML settings](docs/INSPECTOR.md#configure-the-same-profiles-in-yaml). Use `max_findings: 0` to share the score and risk band without individual findings.
 
 Choose **Send masked excerpt** to [review the request](docs/INSPECTOR.md#review-a-request-before-sending). Edit the **Masked excerpt** or change **Include scan details** for this request only. **Request JSON** updates immediately. Only **Confirm & send** contacts the provider. Press **Escape** to cancel.
 

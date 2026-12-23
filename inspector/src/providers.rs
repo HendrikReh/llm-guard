@@ -80,6 +80,7 @@ struct Form {
     index: Option<usize>,
     fields: Vec<Entity<InputState>>,
     max_excerpt_chars: Entity<InputState>,
+    max_findings: Entity<InputState>,
     include_scan_details: Option<bool>,
 }
 
@@ -125,19 +126,18 @@ impl Form {
                 })
             })
             .collect();
+        let mut limit_input = |value: Option<usize>, default: usize| {
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(default.to_string())
+                    .default_value(value.map(|n| n.to_string()).unwrap_or_default())
+            })
+        };
         Self {
             index,
             fields,
-            max_excerpt_chars: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(MAX_PROVIDER_EXCERPT_CHARS.to_string())
-                    .default_value(
-                        profile
-                            .max_excerpt_chars
-                            .map(|n| n.to_string())
-                            .unwrap_or_default(),
-                    )
-            }),
+            max_excerpt_chars: limit_input(profile.max_excerpt_chars, MAX_PROVIDER_EXCERPT_CHARS),
+            max_findings: limit_input(profile.max_findings, MAX_PROVIDER_FINDINGS),
             include_scan_details: profile.include_scan_details,
         }
     }
@@ -153,8 +153,13 @@ impl Form {
             let text = input.trim();
             (!text.is_empty()).then(|| text.to_owned())
         };
-        let limit = self.max_excerpt_chars.read(cx).value();
-        let limit = limit.trim();
+        let limit = |field: &Entity<InputState>| {
+            let input = field.read(cx).value();
+            let text = input.trim();
+            (!text.is_empty())
+                .then(|| text.parse::<usize>())
+                .transpose()
+        };
         let profile = ProviderProfile {
             name: value(0).context("Enter a profile name.")?,
             provider: Some(value(1).context("Enter a provider ID.")?),
@@ -174,10 +179,10 @@ impl Form {
             api_version: value(9),
             project: value(10),
             workspace: value(11),
-            max_excerpt_chars: (!limit.is_empty())
-                .then(|| limit.parse())
-                .transpose()
+            max_excerpt_chars: limit(&self.max_excerpt_chars)
                 .context("Enter a positive whole number for the masked excerpt limit.")?,
+            max_findings: limit(&self.max_findings)
+                .context("Max findings must be zero or a positive whole number.")?,
             include_scan_details: self.include_scan_details,
         };
         profile.validate()?;
@@ -343,8 +348,8 @@ impl Providers {
             return format!("{LOCAL}\nWith Noop selected, “Send masked excerpt” sends nothing.")
                 .into();
         }
-        let limit = self
-            .active()
+        let active = self.active();
+        let limit = active
             .and_then(|p| p.max_excerpt_chars)
             .unwrap_or(MAX_PROVIDER_EXCERPT_CHARS);
         let unit = if limit == 1 {
@@ -352,8 +357,15 @@ impl Providers {
         } else {
             "characters"
         };
-        let sharing = if self
-            .active()
+        let findings = match active
+            .and_then(|p| p.max_findings)
+            .unwrap_or(MAX_PROVIDER_FINDINGS)
+        {
+            0 => "Individual findings stay local.".to_owned(),
+            1 => "It includes the rule ID, position and weight of up to 1 match.".to_owned(),
+            n => format!("It includes rule IDs, positions and weights for up to {n} matches."),
+        };
+        let sharing = if active
             .and_then(|p| p.include_scan_details)
             .unwrap_or(LlmSettings::DEFAULT_INCLUDE_SCAN_DETAILS)
         {
@@ -366,8 +378,8 @@ impl Providers {
              “Send masked excerpt” opens an editable preview.\n\
              After confirmation, the provider receives your excerpt\n\
              (up to {limit} {unit}). “Include scan details” starts {sharing}.\n\
-             When on, it also sends the risk score and level, plus rule\n\
-             IDs, positions and weights for up to {MAX_PROVIDER_FINDINGS} matches.\n\n\
+             When on, it also sends the risk score and level.\n\
+             {findings}\n\n\
              Short prompts may be sent in full. Masking can miss secrets."
         )
         .into()
@@ -465,13 +477,24 @@ impl Inspector {
                             .aria_label("Masked excerpt limit (characters)"),
                     )
                     .child(div().text_color(theme.muted_foreground).child("characters"));
+                let findings = h_flex()
+                    .gap_2()
+                    .text_sm()
+                    .child("Max findings")
+                    .child(
+                        Input::new(&state.form.max_findings)
+                            .id("profile-max-findings")
+                            .small()
+                            .w(px(64.))
+                            .aria_label("Max findings in scan details"),
+                    );
                 let include = state.form.include_scan_details
                     .unwrap_or(LlmSettings::DEFAULT_INCLUDE_SCAN_DETAILS);
                 let details = Switch::new("profile-scan-details")
                     .small()
                     .label("Include scan details by default")
                     .checked(include)
-                    .tooltip("Share the risk score, level and matches with this provider.\nThe CLI uses this default too. You can override it for one\nrequest in the Inspector preview.")
+                    .tooltip("Share the score, risk level and highest-weight matches.\nSet Max findings to 0 to keep all match details local.\nThe CLI uses these settings too.")
                     .on_change(cx.listener(|this, checked: &bool, _, cx| {
                         this.providers.form.include_scan_details = Some(*checked);
                         this.providers.confirm_delete = false;
@@ -481,6 +504,7 @@ impl Inspector {
                 heading.child(
                     h_flex().flex_wrap().justify_between().gap_3()
                         .child(limit)
+                        .child(findings)
                         .child(details),
                 )
             });
@@ -730,6 +754,7 @@ mod tests {
             let noop = PRESETS.iter().position(|p| p.1 == "noop").unwrap();
             window.click(("preset", noop), cx);
             assert!(window.try_find("profile-scan-details").is_none());
+            assert!(window.try_find("profile-max-findings").is_none());
             assert!(window
                 .try_find_by_label("Masked excerpt limit (characters)")
                 .is_none());

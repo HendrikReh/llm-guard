@@ -602,6 +602,7 @@ mod tests {
             max_retries: 0,
             include_scan_details: true,
             max_excerpt_chars: crate::llm::MAX_PROVIDER_EXCERPT_CHARS,
+            max_findings: crate::llm::MAX_PROVIDER_FINDINGS,
             api_version: None,
         }
     }
@@ -654,6 +655,7 @@ mod tests {
             max_retries: 0,
             include_scan_details: true,
             max_excerpt_chars: crate::llm::MAX_PROVIDER_EXCERPT_CHARS,
+            max_findings: crate::llm::MAX_PROVIDER_FINDINGS,
             api_version: Some("2024-02-15-preview".into()),
         }
     }

@@ -13,6 +13,7 @@ lto = true
 strip = "debuginfo"
 
 [workspace.package]
+version = "0.10.0"
 edition = "2021"
 license = "Apache-2.0 OR MIT"
 authors = ["LLM Guard Team <hendrik.reh@blacksmith-consulting.ai>"]

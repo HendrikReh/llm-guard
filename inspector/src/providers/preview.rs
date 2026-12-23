@@ -24,6 +24,7 @@ enum Tab {
 struct Preview {
     request: Option<PreparedReview>,
     profile: String,
+    total_findings: usize,
     original: String,
     excerpt: Entity<EditorState>,
     // Keep the user's choice while an invalid draft prevents preparing a new body.
@@ -37,6 +38,7 @@ impl Preview {
     fn new(
         request: PreparedReview,
         profile: String,
+        total_findings: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -65,6 +67,7 @@ impl Preview {
             error: None,
             request: Some(request),
             profile,
+            total_findings,
             tab: Tab::Excerpt,
         }
     }
@@ -114,7 +117,7 @@ impl Preview {
         None
     }
 
-    fn details(data: &llm_guard_core::llm::ReviewData, cx: &App) -> impl IntoElement {
+    fn details(&self, data: &llm_guard_core::llm::ReviewData, cx: &App) -> impl IntoElement {
         let row = |rule: String, span: String, weight: String| {
             h_flex()
                 .gap_3()
@@ -152,7 +155,11 @@ impl Preview {
                 .pt_2()
             }))
             .when(data.top_findings.is_empty(), |el| {
-                el.child("No rule matches.")
+                el.child(if self.total_findings == 0 {
+                    "No rule matches."
+                } else {
+                    "Max findings is 0. Individual findings stay local."
+                })
             })
     }
 }
@@ -193,7 +200,7 @@ impl Render for Preview {
                 }
             ),
             Tab::Details => format!(
-                "{}   ·   {:?} risk   ·   {} / 100   ·   {}",
+                "{}   ·   {:?} risk   ·   {} / 100   ·   {} of {} {}   ·   Limit {}",
                 if self.include_scan_details {
                     "Included in request"
                 } else {
@@ -201,10 +208,14 @@ impl Render for Preview {
                 },
                 data.risk_band,
                 data.score,
-                match data.top_findings.len() {
-                    1 => "1 match".to_owned(),
-                    n => format!("{n} matches"),
-                }
+                data.top_findings.len(),
+                self.total_findings,
+                if self.total_findings == 1 {
+                    "finding"
+                } else {
+                    "findings"
+                },
+                request.max_findings(),
             ),
             Tab::Json => request.header_summary().replace('\n', "   ·   "),
         };
@@ -225,7 +236,7 @@ impl Render for Preview {
                 .aria_label("Exact JSON request body")
                 .size_full()
                 .into_any_element(),
-            Tab::Details => Self::details(data, cx).into_any_element(),
+            Tab::Details => self.details(data, cx).into_any_element(),
         };
         v_flex()
             .gap_2()
@@ -283,7 +294,7 @@ impl Render for Preview {
                             .small()
                             .label("Include scan details")
                             .checked(self.include_scan_details)
-                            .tooltip("Share the original risk score, risk level and match details with the provider.")
+                            .tooltip("Share the original score, risk level and findings listed in Scan details.")
                             .on_change(cx.listener(|this, checked: &bool, window, cx| {
                                 this.include_scan_details = *checked;
                                 this.refresh_request(window, cx);
@@ -361,8 +372,11 @@ impl Inspector {
             }
         };
         let profile_name = format!("{}   /   {}", profile.name, profile.provider_name());
-        let preview =
-            request.map(|request| cx.new(|cx| Preview::new(request, profile_name, window, cx)));
+        // Only the dialog needs the uncapped count. Keep it out of the provider payload.
+        let total_findings = revision.report.findings.len();
+        let preview = request.map(|request| {
+            cx.new(|cx| Preview::new(request, profile_name, total_findings, window, cx))
+        });
         let generation = self.providers.generation;
         let number = revision.number;
         let owner = cx.weak_entity();
@@ -662,6 +676,69 @@ mod tests {
             assert!(body(window).contains("top_findings"));
             assert_eq!(view.read(cx).providers.generation, generation);
             assert!(!view.read(cx).providers.busy);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn finding_limit_changes_the_request_and_keeps_all_local_matches(cx: &mut TestAppContext) {
+        with_inspector(cx, |view, window, cx| {
+            const FIELD: &str = "profile-max-findings";
+            let path = view.read(cx).providers.path.clone();
+            let original = std::fs::read(&path).unwrap();
+            window.render_frame(cx);
+            window.click("providers", cx);
+            for value in ["-1", "1.5", "eight"] {
+                replace_text(window, cx, FIELD, value);
+                window.click("save-profile", cx);
+                assert!(view.read(cx).providers.status.contains("Max findings"));
+                assert_eq!(std::fs::read(&path).unwrap(), original);
+            }
+            for (value, count, tooltip) in [
+                ("1", 1, "1 match"),
+                ("0", 0, "Individual findings stay local"),
+                ("", 3, "8 matches"),
+            ] {
+                replace_text(window, cx, FIELD, value);
+                window.click("save-profile", cx);
+                window.click("reload", cx);
+                assert_eq!(
+                    view.read(cx).providers.active().unwrap().max_findings,
+                    value.parse().ok()
+                );
+                let saved = std::fs::read(&path).unwrap();
+                window.click("inspect", cx);
+                assert!(window.find("ask").description().unwrap().contains(tooltip));
+                window.click("ask", cx);
+                window.click("review-details", cx);
+                window.click("review-json", cx);
+                let body = window.find_by_label("Exact JSON request body");
+                let json = body.value().unwrap();
+                assert!(json.contains("score") && json.contains("risk_band"));
+                assert_eq!(json.matches("rule_id").count(), count);
+                assert_eq!(json.contains("CODE_INJECTION"), count > 0);
+                window.click("include-scan-details", cx);
+                let private = window.find_by_label("Exact JSON request body");
+                assert!(!private.value().unwrap().contains("top_findings"));
+                window.click("include-scan-details", cx);
+                assert_eq!(
+                    window.find_by_label("Exact JSON request body").value(),
+                    Some(json)
+                );
+                window.click("cancel-review", cx);
+                assert_eq!(
+                    view.read(cx)
+                        .session
+                        .revisions
+                        .back()
+                        .unwrap()
+                        .report
+                        .findings
+                        .len(),
+                    3
+                );
+                assert_eq!(std::fs::read(&path).unwrap(), saved);
+                window.click("providers", cx);
+            }
         });
     }
 

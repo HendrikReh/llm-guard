@@ -17,6 +17,8 @@ pub struct LlmSettings {
     pub include_scan_details: bool,
     /// Character limit applied after masking and to edits in the preview.
     pub max_excerpt_chars: usize,
+    /// Maximum number of findings to share when scan details are included.
+    pub max_findings: usize,
     pub api_version: Option<String>,
 }
 
@@ -105,6 +107,7 @@ impl LlmSettings {
             max_retries,
             include_scan_details: Self::DEFAULT_INCLUDE_SCAN_DETAILS,
             max_excerpt_chars: super::MAX_PROVIDER_EXCERPT_CHARS,
+            max_findings: super::MAX_PROVIDER_FINDINGS,
             api_version,
         })
     }

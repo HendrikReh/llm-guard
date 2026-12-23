@@ -511,10 +511,24 @@ impl Render for Inspector {
 gpui_kit::actions!(inspector, [Quit]);
 
 #[derive(Parser)]
+#[command(version)]
 struct Options {
     /// Read and save the same YAML profiles as llm-guard-cli.
-    #[arg(long, default_value = "llm_providers.yaml")]
+    #[arg(long, default_value_os_t = default_providers_path())]
     providers_config: PathBuf,
+}
+
+fn default_providers_path() -> PathBuf {
+    // Finder launches bundles without a project working directory.
+    #[cfg(target_os = "macos")]
+    if std::env::current_exe()
+        .is_ok_and(|path| path.ends_with("Contents/MacOS/llm-guard-inspector"))
+    {
+        if let Some(dir) = dirs::config_dir() {
+            return dir.join("llm-guard").join("llm_providers.yaml");
+        }
+    }
+    PathBuf::from("llm_providers.yaml")
 }
 
 fn init_app(cx: &mut App) {

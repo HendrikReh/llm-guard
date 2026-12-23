@@ -105,9 +105,11 @@ For `scan`, provider selection uses `--provider`, then `LLM_GUARD_PROVIDER`, the
 | `LLM_GUARD_TIMEOUT_SECS` | Request timeout in seconds, default 30 |
 | `LLM_GUARD_MAX_RETRIES` | Retry limit for the standalone HTTP clients, including Gemini, OpenRouter, Ollama, oMLX and Hermes. The CLI’s Rig adapters do not use this setting. |
 
-The CLI and desktop app read `llm_providers.yaml` from the working directory. Pass `--providers-config FILE` to select another file. Prefer `api_key_env` to reference a provider-specific secret. `api_key` stores a literal key in plaintext. Local presets ignore `LLM_GUARD_API_KEY` to keep unrelated credentials away from local servers. See the [complete YAML example](../llm_providers.example.yaml).
+The CLI reads `llm_providers.yaml` from the working directory. To use the installed Inspector app’s profiles, pass `--providers-config "$HOME/Library/Application Support/llm-guard/llm_providers.yaml"`. Prefer `api_key_env` to reference a provider-specific secret. `api_key` stores a literal key in plaintext. Local presets ignore `LLM_GUARD_API_KEY` to keep unrelated credentials away from local servers. See the [complete YAML example](../llm_providers.example.yaml).
 
 Set `max_excerpt_chars: 256` under a profile to send at most the first 256 characters after masking. Use a positive integer or omit the key for the default of 800. The CLI still scans the complete local input, subject to `--max-input-bytes`.
+
+Set `max_findings: 2` to share up to two findings in report order, highest weight first. The default is eight. Zero keeps individual findings local while sharing the score and risk band.
 
 Set `include_scan_details: false` to omit the score, risk band and findings from model requests. Omitting this setting defaults to `true`. Inspector can override the saved sharing choice for one request in its preview.
 
