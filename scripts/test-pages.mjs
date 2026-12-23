@@ -7,8 +7,20 @@ import { runInNewContext } from "node:vm";
 import init, { max_input_chars, scan } from "../dist/scanner.js";
 
 const html = readFileSync("dist/index.html", "utf8");
+// Published binaries can lag the development version. Use the linked release as the reference.
+const releases = "https://github.com/HendrikReh/llm-guard/releases";
+const tag = html.match(/href="[^"]+\/releases\/tag\/(v\d+\.\d+\.\d+)"/)?.[1];
+assert.ok(tag && html.includes(`href="${releases}/tag/${tag}"`), "Missing release link");
+const downloads = ["LLM-Guard-Inspector", "llm-guard-cli"].map(name => `${name}-${tag}-macos-arm64.zip`);
+downloads.push("SHA256SUMS");
+const expected = new Set(downloads.map(file => `${releases}/download/${tag}/${file}`));
+for (const [name, text] of [["Pages", html], ["README", readFileSync("README.md", "utf8")]]) {
+  const links = text.match(/https:\/\/github\.com\/[^\s")]+\/releases\/download\/[^\s")]+/g);
+  assert.deepEqual(new Set(links), expected, `${name} must link to the ${tag} app, CLI and checksums`);
+}
+
 for (const [, asset] of html.matchAll(/src="\.\/([^"]+)"/g)) {
-  assert.ok(readFileSync(join("dist",asset)).length, "Missing asset " + asset);
+  assert.ok(readFileSync(join("dist", asset)).length, "Missing asset " + asset);
 }
 const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
 assert.equal(ids.length, new Set(ids).size, "Each page element needs a unique ID");
