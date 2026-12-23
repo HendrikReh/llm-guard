@@ -14,7 +14,7 @@
 
 Scan a prompt or chat transcript for attempts to override instructions, reveal hidden prompts, or run commands. LLM-Guard shows the matching rules, byte ranges, excerpts, and the calculation behind each score. Use JSON and exit codes to route flagged inputs for review.
 
-The [browser demo](https://hendrikreh.github.io/llm-guard/) runs the same Rust scanner via WebAssembly. Prompts stay in your browser. The CLI also runs locally by default. Sending an excerpt to a model requires `--with-llm`.
+The [browser demo](https://hendrikreh.github.io/llm-guard/) runs the same Rust scanner via WebAssembly. Prompts stay in your browser. The demo follows your system appearance until you pick light or dark mode. Only that preference is saved locally. The CLI also runs locally by default. Sending an excerpt to a model requires `--with-llm`.
 
 > **Proof of concept.** Rule matching can miss harmful prompts and flag legitimate ones. A low score cannot establish that an instruction is safe to execute. [Read the limitations](docs/SECURITY.md).
 

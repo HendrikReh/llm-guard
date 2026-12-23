@@ -13,4 +13,4 @@ cargo build --locked --target wasm32-unknown-unknown --profile web -p llm-guard-
 mkdir -p dist
 "$tools/bin/wasm-bindgen" --target web --no-typescript --out-dir dist --out-name scanner \
     "$target_dir/wasm32-unknown-unknown/web/llm_guard_web.wasm"
-cp site/index.html site/style.css site/app.js site/llm-guard.svg dist/
+cp site/index.html site/style.css site/app.js site/theme.js site/llm-guard.svg dist/

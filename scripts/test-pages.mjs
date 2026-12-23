@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import init, { max_input_chars, scan } from "../dist/scanner.js";
 
 const html = readFileSync("dist/index.html", "utf8");
@@ -13,6 +14,39 @@ for (const [, id] of html.matchAll(/(?:href="#|for=")([^"]+)"/g)) {
 }
 for (const [, id] of readFileSync("dist/app.js", "utf8").matchAll(/byId\("([^"]+)"\)/g)) {
   assert.ok(ids.includes(id), "Missing control " + id);
+}
+
+// Exercise the pre-paint theme script without adding a DOM dependency to the build.
+assert.ok(html.includes('src="./theme.js"') && ids.includes("theme"));
+const themeScript = readFileSync("dist/theme.js", "utf8");
+for (const stored of [null, "dark", "invalid", "blocked"]) {
+  const events = {};
+  const listen = (event, fn) => { events[event] = fn; };
+  const button = { addEventListener: listen, setAttribute() {} };
+  const system = { matches: false, addEventListener: listen };
+  const root = { dataset: {} };
+  const storage = new Map([["llm-guard.theme", stored]]);
+  runInNewContext(themeScript, {
+    matchMedia: () => system,
+    get localStorage() {
+      if (stored === "blocked") throw Error("Storage blocked");
+      return { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) };
+    },
+    document: {
+      documentElement: root, querySelector: () => ({}), addEventListener: listen,
+      getElementById: id => id === "theme" && events.DOMContentLoaded ? button : null,
+    },
+  });
+  assert.equal(root.dataset.theme, stored === "dark" ? "dark" : "light");
+  events.DOMContentLoaded();
+  system.matches = true;
+  events.change();
+  assert.equal(root.dataset.theme, "dark");
+  events.click();
+  events.change();
+  assert.equal(root.dataset.theme, "light");
+  assert.equal(button.title, "Switch to dark theme");
+  if (stored !== "blocked") assert.equal(storage.get("llm-guard.theme"), "light");
 }
 
 await init({ module_or_path: readFileSync("dist/scanner_bg.wasm") });
