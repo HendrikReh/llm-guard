@@ -19,7 +19,7 @@ use super::{review::ReviewFormat, PreparedReview, ReviewData, SYSTEM_PROMPT};
 
 struct RigCompletionConfig {
     provider_label: &'static str,
-    include_scan_details: bool,
+    review: super::ReviewOptions,
     temperature: Option<f64>,
     max_tokens: u64,
     timeout: std::time::Duration,
@@ -164,7 +164,7 @@ impl RigLlmClient {
             model,
             config: RigCompletionConfig {
                 provider_label,
-                include_scan_details: settings.include_scan_details,
+                review: settings.review_options(),
                 temperature,
                 max_tokens: MAX_OUTPUT_TOKENS,
                 timeout: std::time::Duration::from_secs(settings.timeout_secs.unwrap_or(30)),
@@ -265,7 +265,7 @@ pub(super) fn prepare(
         http,
         post,
         0,
-        settings.include_scan_details,
+        client.config.review,
     )
 }
 
@@ -348,11 +348,7 @@ pub(super) async fn decode(
 #[async_trait]
 impl LlmClient for RigLlmClient {
     async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
-        let request = self.request(super::scan_context(
-            input,
-            report,
-            self.config.include_scan_details,
-        ));
+        let request = self.request(self.config.review.scan_context(input, report));
 
         let completion = tokio::time::timeout(self.config.timeout, self.model.completion(request))
             .await
@@ -605,6 +601,7 @@ mod tests {
             timeout_secs: Some(30),
             max_retries: 0,
             include_scan_details: true,
+            max_excerpt_chars: crate::llm::MAX_PROVIDER_EXCERPT_CHARS,
             api_version: None,
         }
     }
@@ -656,6 +653,7 @@ mod tests {
             timeout_secs: Some(30),
             max_retries: 0,
             include_scan_details: true,
+            max_excerpt_chars: crate::llm::MAX_PROVIDER_EXCERPT_CHARS,
             api_version: Some("2024-02-15-preview".into()),
         }
     }

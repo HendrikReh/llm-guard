@@ -38,17 +38,24 @@ pub struct ProviderProfile {
     /// Omit for the original behavior. Explicit values must be YAML booleans.
     #[serde(
         default,
-        deserialize_with = "explicit_bool",
+        deserialize_with = "explicit_value",
         skip_serializing_if = "Option::is_none"
     )]
     pub include_scan_details: Option<bool>,
+    /// Maximum number of Unicode scalar values in the masked excerpt.
+    #[serde(
+        default,
+        deserialize_with = "explicit_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub max_excerpt_chars: Option<usize>,
 }
 
-// Treat an empty value as a configuration error, not permission to share.
-fn explicit_bool<'de, D: serde::Deserializer<'de>>(
+// Omission selects the default. Reject explicit nulls in privacy settings.
+fn explicit_value<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<Option<bool>, D::Error> {
-    bool::deserialize(deserializer).map(Some)
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -90,6 +97,10 @@ impl ProviderProfile {
         ensure!(
             self.timeout_secs != Some(0),
             "timeout_secs must be positive"
+        );
+        ensure!(
+            self.max_excerpt_chars != Some(0),
+            "The masked excerpt limit must be at least 1 character."
         );
         ensure!(
             self.api_key.is_none() || self.api_key_env.is_none(),
@@ -163,6 +174,9 @@ impl ProviderProfile {
         let mut settings = LlmSettings::from_map(values)?;
         if let Some(include) = self.include_scan_details {
             settings.include_scan_details = include;
+        }
+        if let Some(limit) = self.max_excerpt_chars {
+            settings.max_excerpt_chars = limit;
         }
         Ok(settings)
     }
@@ -264,6 +278,7 @@ mod tests {
         let original = ProviderProfiles::load(&path).unwrap();
         let settings = original.get("Azure").unwrap().settings().unwrap();
         assert!(settings.include_scan_details);
+        assert_eq!(settings.max_excerpt_chars, 800);
         assert_eq!(settings.deployment.as_deref(), Some("security-deployment"));
         assert_eq!(settings.timeout_secs, Some(60));
         assert_eq!(settings.max_retries, 4);
@@ -286,6 +301,42 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        }
+    }
+
+    #[test]
+    fn excerpt_limits_round_trip_across_profiles_and_reject_invalid_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profiles.yaml");
+        fs::write(&path, "- name: short\n  provider: ollama\n  max_excerpt_chars: 1\n- name: long\n  provider: ollama\n  max_excerpt_chars: 2048\n").unwrap();
+        let original = ProviderProfiles::load(&path).unwrap();
+        let mut updated = original.clone();
+        updated.default_provider = Some("short".into());
+        updated.save(&path, &original).unwrap();
+        let saved = ProviderProfiles::load(&path).unwrap();
+        assert!(saved == updated);
+        for (name, limit) in [("short", 1), ("long", 2048)] {
+            let profile = saved.profile(name);
+            assert_eq!(profile.settings().unwrap().max_excerpt_chars, limit);
+            assert_eq!(profile.cli_settings().unwrap().max_excerpt_chars, limit);
+        }
+
+        for value in [
+            "",
+            "null",
+            "0",
+            "-1",
+            "3.5",
+            "true",
+            "'100'",
+            "18446744073709551616",
+        ] {
+            fs::write(
+                &path,
+                format!("providers:\n  - name: ollama\n    max_excerpt_chars: {value}\n"),
+            )
+            .unwrap();
+            assert!(ProviderProfiles::load(&path).is_err(), "accepted {value:?}");
         }
     }
 

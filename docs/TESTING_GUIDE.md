@@ -184,7 +184,7 @@ cargo cov               # Generate coverage report
   - JSON serialization of ScanReport
   - Finding attribution and breakdown
 - **LLM Clients:**
-  - String truncation logic (≤800 chars)
+  - Per-profile character limits after masking, including the 800-character default and Unicode boundaries
   - Configuration parsing and validation
   - Provider selection and defaults
 - **CLI Utilities:**

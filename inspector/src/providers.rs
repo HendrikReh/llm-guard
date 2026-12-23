@@ -79,6 +79,7 @@ const LABELS: [&str; 12] = [
 struct Form {
     index: Option<usize>,
     fields: Vec<Entity<InputState>>,
+    max_excerpt_chars: Entity<InputState>,
     include_scan_details: Option<bool>,
 }
 
@@ -127,6 +128,16 @@ impl Form {
         Self {
             index,
             fields,
+            max_excerpt_chars: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(MAX_PROVIDER_EXCERPT_CHARS.to_string())
+                    .default_value(
+                        profile
+                            .max_excerpt_chars
+                            .map(|n| n.to_string())
+                            .unwrap_or_default(),
+                    )
+            }),
             include_scan_details: profile.include_scan_details,
         }
     }
@@ -142,6 +153,8 @@ impl Form {
             let text = input.trim();
             (!text.is_empty()).then(|| text.to_owned())
         };
+        let limit = self.max_excerpt_chars.read(cx).value();
+        let limit = limit.trim();
         let profile = ProviderProfile {
             name: value(0).context("Enter a profile name.")?,
             provider: Some(value(1).context("Enter a provider ID.")?),
@@ -161,6 +174,10 @@ impl Form {
             api_version: value(9),
             project: value(10),
             workspace: value(11),
+            max_excerpt_chars: (!limit.is_empty())
+                .then(|| limit.parse())
+                .transpose()
+                .context("Enter a positive whole number for the masked excerpt limit.")?,
             include_scan_details: self.include_scan_details,
         };
         profile.validate()?;
@@ -326,6 +343,15 @@ impl Providers {
             return format!("{LOCAL}\nWith Noop selected, “Send masked excerpt” sends nothing.")
                 .into();
         }
+        let limit = self
+            .active()
+            .and_then(|p| p.max_excerpt_chars)
+            .unwrap_or(MAX_PROVIDER_EXCERPT_CHARS);
+        let unit = if limit == 1 {
+            "character"
+        } else {
+            "characters"
+        };
         let sharing = if self
             .active()
             .and_then(|p| p.include_scan_details)
@@ -339,7 +365,7 @@ impl Providers {
             "{LOCAL}\n\n\
              “Send masked excerpt” opens an editable preview.\n\
              After confirmation, the provider receives your excerpt\n\
-             (up to {MAX_PROVIDER_EXCERPT_CHARS} characters). “Include scan details” starts {sharing}.\n\
+             (up to {limit} {unit}). “Include scan details” starts {sharing}.\n\
              When on, it also sends the risk score and level, plus rule\n\
              IDs, positions and weights for up to {MAX_PROVIDER_FINDINGS} matches.\n\n\
              Short prompts may be sent in full. Masking can miss secrets."
@@ -423,24 +449,39 @@ impl Inspector {
                     })),
             );
         }
-        let heading = h_flex()
-            .justify_between()
-            .gap_2()
+        let heading = v_flex()
+            .gap_3()
             .child(div().font_weight(FontWeight::SEMIBOLD).child("Model provider"))
             .when(!state.form.is_offline(cx), |heading| {
-                let include = state.form.include_scan_details.unwrap_or(LlmSettings::DEFAULT_INCLUDE_SCAN_DETAILS);
+                let limit = h_flex()
+                    .gap_2()
+                    .text_sm()
+                    .child("Masked excerpt limit")
+                    .child(
+                        Input::new(&state.form.max_excerpt_chars)
+                            .id("profile-excerpt-limit")
+                            .small()
+                            .w(px(72.))
+                            .aria_label("Masked excerpt limit (characters)"),
+                    )
+                    .child(div().text_color(theme.muted_foreground).child("characters"));
+                let include = state.form.include_scan_details
+                    .unwrap_or(LlmSettings::DEFAULT_INCLUDE_SCAN_DETAILS);
+                let details = Switch::new("profile-scan-details")
+                    .small()
+                    .label("Include scan details by default")
+                    .checked(include)
+                    .tooltip("Share the risk score, level and matches with this provider.\nThe CLI uses this default too. You can override it for one\nrequest in the Inspector preview.")
+                    .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                        this.providers.form.include_scan_details = Some(*checked);
+                        this.providers.confirm_delete = false;
+                        this.providers.status = "Select Save & use to apply this default.".into();
+                        cx.notify();
+                    }));
                 heading.child(
-                    Switch::new("profile-scan-details")
-                        .small()
-                        .label("Include scan details by default")
-                        .checked(include)
-                        .tooltip("Share the risk score, level and matches with this provider.\nThe CLI uses this default too. You can override it for one\nrequest in the Inspector preview.")
-                        .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                            this.providers.form.include_scan_details = Some(*checked);
-                            this.providers.confirm_delete = false;
-                            this.providers.status = "Select Save & use to apply this default.".into();
-                            cx.notify();
-                        })),
+                    h_flex().flex_wrap().justify_between().gap_3()
+                        .child(limit)
+                        .child(details),
                 )
             });
         let form = v_flex().id("settings-form").overflow_y_scroll().min_h_0().flex_1().p_5().gap_3()
@@ -645,7 +686,11 @@ fn review(request: PreparedReview) -> Result<LlmVerdict, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{component::WindowExt, test::TestWindowExt, TestAppContext, WindowOptions};
+    use gpui_kit::{
+        component::WindowExt,
+        test::{TestQueryExt, TestWindowExt},
+        TestAppContext, WindowOptions,
+    };
 
     #[gpui_kit::test]
     fn privacy_descriptions_follow_the_active_provider(cx: &mut TestAppContext) {
@@ -685,6 +730,9 @@ mod tests {
             let noop = PRESETS.iter().position(|p| p.1 == "noop").unwrap();
             window.click(("preset", noop), cx);
             assert!(window.try_find("profile-scan-details").is_none());
+            assert!(window
+                .try_find_by_label("Masked excerpt limit (characters)")
+                .is_none());
             window.click("save-profile", cx);
             window.click("inspect", cx);
             let offline = window.find("ask");
@@ -711,7 +759,6 @@ mod tests {
     fn profile_scan_defaults_are_saved_and_preview_overrides_are_temporary(
         cx: &mut TestAppContext,
     ) {
-        use gpui_kit::test::TestQueryExt;
         const DEFAULT: &str = "profile-scan-details";
         const PREVIEW: &str = "include-scan-details";
         let dir = tempfile::tempdir().unwrap();

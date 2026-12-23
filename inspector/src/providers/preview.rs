@@ -12,7 +12,6 @@ use gpui_kit::{
     prelude::*,
     px, App, Context, Entity, FontWeight, TestSupportExt, Window,
 };
-use llm_guard_core::llm::MAX_PROVIDER_EXCERPT_CHARS;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -175,8 +174,14 @@ impl Render for Preview {
         ];
         let hint = match self.tab {
             Tab::Excerpt => format!(
-                "{} / {MAX_PROVIDER_EXCERPT_CHARS} characters   ·   {}",
+                "{} / {} {}   ·   {}",
                 draft.chars().count(),
+                request.max_excerpt_chars(),
+                if request.max_excerpt_chars() == 1 {
+                    "character"
+                } else {
+                    "characters"
+                },
                 if draft.is_empty() {
                     "No prompt text included"
                 } else if edited {
@@ -473,6 +478,7 @@ mod tests {
         test::{TestQueryExt, TestWindowExt},
         AnyWindowHandle, TestAppContext, WindowOptions,
     };
+    use llm_guard_core::llm::MAX_PROVIDER_EXCERPT_CHARS;
 
     fn with_inspector(
         cx: &mut TestAppContext,
@@ -494,7 +500,11 @@ mod tests {
     }
 
     fn type_excerpt(window: &mut Window, cx: &mut App, text: &str) {
-        window.click("review-content", cx);
+        replace_text(window, cx, "review-content", text);
+    }
+
+    fn replace_text(window: &mut Window, cx: &mut App, field: &'static str, text: &str) {
+        window.click(field, cx);
         window.press(
             if cfg!(target_os = "macos") {
                 "cmd-a"
@@ -652,6 +662,79 @@ mod tests {
             assert!(body(window).contains("top_findings"));
             assert_eq!(view.read(cx).providers.generation, generation);
             assert!(!view.read(cx).providers.busy);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn saved_excerpt_limit_controls_preview_edits_and_restore(cx: &mut TestAppContext) {
+        with_inspector(cx, |view, window, cx| {
+            const FIELD: &str = "Masked excerpt limit (characters)";
+            let path = view.read(cx).providers.path.clone();
+            let original = std::fs::read(&path).unwrap();
+            let set_limit = |text: &str, window: &mut Window, cx: &mut App| {
+                replace_text(window, cx, "profile-excerpt-limit", text);
+            };
+            window.render_frame(cx);
+            window.click("providers", cx);
+            for value in ["0", "7.5", "-1"] {
+                set_limit(value, window, cx);
+                window.click("save-profile", cx);
+                assert!(view.read(cx).providers.status.contains("excerpt limit"));
+                assert_eq!(std::fs::read(&path).unwrap(), original);
+            }
+            set_limit("9", window, cx);
+            window.click("save-profile", cx);
+            window.click("reload", cx);
+            assert_eq!(window.find_by_label(FIELD).value(), Some("9"));
+            let saved = std::fs::read(&path).unwrap();
+            set_limit("1024", window, cx); // Only saved settings apply to a new review.
+            window.click("inspect", cx);
+            assert!(window
+                .find("ask")
+                .description()
+                .unwrap()
+                .contains("9 characters"));
+            window.click("ask", cx);
+            assert_eq!(
+                window.find_by_label("Masked prompt to send").value(),
+                Some("Summarize")
+            );
+            type_excerpt(window, cx, "1234567890");
+            window.click("review-json", cx);
+            assert_eq!(window.find("confirm-review").disabled(), Some(true));
+            assert!(window
+                .try_find_by_label("Exact JSON request body")
+                .is_none());
+            window.click("review-excerpt", cx);
+            type_excerpt(window, cx, "🦀23456789");
+            window.click("include-scan-details", cx);
+            window.click("review-json", cx);
+            let json = window.find_by_label("Exact JSON request body");
+            assert!(json.value().unwrap().contains("🦀23456789"));
+            assert!(!json.value().unwrap().contains("top_findings"));
+            assert_ne!(window.find("confirm-review").disabled(), Some(true));
+            window.click("review-excerpt", cx);
+            window.click("restore-review", cx);
+            assert_eq!(
+                window.find_by_label("Masked prompt to send").value(),
+                Some("Summarize")
+            );
+            window.click("cancel-review", cx);
+            assert_eq!(std::fs::read(&path).unwrap(), saved);
+            window.click("providers", cx);
+            set_limit("", window, cx);
+            window.click("save-profile", cx);
+            window.click("reload", cx);
+            assert_eq!(
+                view.read(cx).providers.active().unwrap().max_excerpt_chars,
+                None
+            );
+            window.click("inspect", cx);
+            assert!(window
+                .find("ask")
+                .description()
+                .unwrap()
+                .contains("800 characters"));
         });
     }
 

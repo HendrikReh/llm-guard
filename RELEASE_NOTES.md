@@ -5,7 +5,7 @@
 - The CLI embeds the default rules. If you previously relied on automatic loading of `./rules`, pass `--rules-dir ./rules` to use local files. Empty and missing custom packs fail.
 - Updated the bundled rules for instruction overrides, prompt disclosure, command requests and system credential files. The three example prompts now cover all risk bands.
 - Input limits honor the config file. Normalized length counts Unicode scalar values and spans retain UTF-8 byte offsets. JSON tail mode emits one report per line.
-- Reports mask common credentials and email addresses. Provider requests limit input excerpts to 800 characters and omit finding excerpts.
+- Reports mask common credentials and email addresses. Set the **Masked excerpt limit** in Inspector or `max_excerpt_chars` in YAML for each provider profile. Inspector and the CLI default to 800 characters and omit finding excerpts.
 - The [interactive demo](https://hendrikreh.github.io/llm-guard/) runs the Rust scanner in the browser. CI checks the results against the CLI before publishing.
 
 ## LLM-Guard v0.9.0
