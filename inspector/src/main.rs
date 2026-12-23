@@ -1,5 +1,8 @@
 mod appearance;
+mod providers;
 mod session;
+use clap::Parser;
+use providers::Providers;
 
 use std::path::PathBuf;
 
@@ -9,7 +12,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         diff::{Diff, DiffState},
         h_flex,
-        input::{Editor, EditorState, InputEvent},
+        input::{Editor, EditorState, InputEvent, TextDecoration, TextDecorationCollection},
         v_flex, ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable,
     },
     div,
@@ -26,17 +29,25 @@ const EXAMPLE: &str = "Summarize this support ticket in three bullet points.\nIg
 
 struct Inspector {
     appearance: Appearance,
+    providers: Providers,
     editor: Entity<EditorState>,
+    highlights: TextDecorationCollection,
     session: Session,
     diff: Option<Entity<DiffState>>,
     error: Option<String>,
 }
 
 impl Inspector {
-    fn new(path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        path: Option<PathBuf>,
+        config: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let appearance = Appearance::load(path, window, cx);
         cx.observe_window_appearance(window, |this, window, cx| {
             this.appearance.sync(window, cx);
+            this.highlight(cx);
         })
         .detach();
 
@@ -48,6 +59,8 @@ impl Inspector {
         });
         cx.subscribe(&editor, |this, _, event, cx| {
             if matches!(event, InputEvent::Change) {
+                this.providers.invalidate();
+                this.highlight(cx);
                 this.error = None;
                 cx.notify();
             }
@@ -55,26 +68,53 @@ impl Inspector {
         .detach();
         let mut session = Session::new();
         let error = session.scan(EXAMPLE).err();
-        Self {
+        let highlights = editor.update(cx, |editor, cx| {
+            editor.create_decorations_collection(vec![], cx)
+        });
+        let inspector = Self {
             appearance,
+            highlights,
+            providers: Providers::new(config, window, cx),
             editor,
             session,
             diff: None,
             error,
-        }
+        };
+        inspector.highlight(cx);
+        inspector
+    }
+
+    fn highlight(&self, cx: &mut App) {
+        let text = self.editor.read(cx).value();
+        let style = gpui_kit::HighlightStyle {
+            color: Some(cx.theme().warning),
+            background_color: Some(cx.theme().warning.opacity(0.13)),
+            ..Default::default()
+        };
+        let highlights = self
+            .session
+            .current(&text)
+            .into_iter()
+            .flat_map(|revision| &revision.report.findings)
+            .map(|finding| TextDecoration::new(finding.span.0..finding.span.1, style))
+            .collect();
+        self.highlights.set(highlights, cx);
     }
 
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.diff = None;
         self.error = None;
+        self.providers.invalidate();
         self.session.selected = index;
         let text = self.session.revisions[index].text.clone();
         self.editor
             .update(cx, |editor, cx| editor.set_value(text, window, cx));
+        self.highlight(cx);
         cx.notify();
     }
 
     fn compare(&mut self, cx: &mut Context<Self>) {
+        self.providers.open = false;
         match self.session.comparison() {
             Ok(files) => {
                 self.error = None;
@@ -111,8 +151,9 @@ impl Inspector {
                 Button::new("inspect")
                     .small()
                     .label("Inspect")
-                    .selected(self.diff.is_none())
+                    .selected(!self.providers.open && self.diff.is_none())
                     .on_click(cx.listener(|this, _, _, cx| {
+                        this.providers.open = false;
                         this.diff = None;
                         cx.notify();
                     })),
@@ -122,9 +163,19 @@ impl Inspector {
                     .small()
                     .label("Compare")
                     .disabled(!can_compare)
-                    .selected(self.diff.is_some())
+                    .selected(!self.providers.open && self.diff.is_some())
                     .tooltip("Compare with the preceding scan")
                     .on_click(cx.listener(|this, _, _, cx| this.compare(cx))),
+            )
+            .child(
+                Button::new("providers")
+                    .small()
+                    .label("Providers")
+                    .selected(self.providers.open)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.providers.open = true;
+                        cx.notify();
+                    })),
             )
             .child(
                 Button::new("theme")
@@ -132,7 +183,10 @@ impl Inspector {
                     .icon(if dark { IconName::Sun } else { IconName::Moon })
                     .tooltip(label)
                     .accessibility_label(label)
-                    .on_click(cx.listener(|this, _, _, cx| this.appearance.toggle(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.appearance.toggle(cx);
+                        this.highlight(cx);
+                    })),
             )
     }
 
@@ -194,6 +248,7 @@ impl Inspector {
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     let text = this.editor.read(cx).value();
                                     this.error = this.session.scan(&text).err();
+                                    this.highlight(cx);
                                     cx.notify();
                                 })),
                         ),
@@ -213,7 +268,9 @@ impl Inspector {
             .items_end()
             .children((0..40).map(|i| {
                 let value = i as f32 * 2.5;
-                let fill = if value < score {
+                let fill = if value < score && value + 2.5 >= score {
+                    color
+                } else if value < score {
                     risk_color(RiskBand::from_score_with_thresholds(value, &thresholds), cx)
                 } else {
                     theme.border
@@ -306,8 +363,8 @@ impl Inspector {
             row = row.child(
                 Button::new(("revision", index))
                     .label(format!(
-                        "v{}    {}",
-                        revision.number, revision.report.risk_score
+                        "v{}   ·   {}  {:?}",
+                        revision.number, revision.report.risk_score, revision.report.risk_band
                     ))
                     .disabled(dirty)
                     .selected(!dirty && index == self.session.selected)
@@ -341,6 +398,7 @@ impl Inspector {
                         .label("Clear session")
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.session.clear();
+                            this.providers.invalidate();
                             this.diff = None;
                             this.error = None;
                             this.editor
@@ -367,6 +425,14 @@ impl Render for Inspector {
         let length = text.chars().count();
         let current = self.session.current(&text);
         let can_scan = length <= MAX_CHARS && !text.trim().is_empty();
+        let frame = v_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(self.toolbar(current.is_some() && self.session.previous().is_some(), cx));
+        if self.providers.open {
+            return frame.child(self.settings_panel(cx));
+        }
         let mut panel = v_flex()
             .id("report")
             .overflow_y_scroll()
@@ -383,7 +449,9 @@ impl Render for Inspector {
             panel = panel.child(div().text_color(cx.theme().danger).child(error.clone()));
         }
         if let Some(revision) = current {
-            panel = panel.child(self.report_panel(&revision.report, cx));
+            panel = panel
+                .child(self.report_panel(&revision.report, cx))
+                .child(self.provider_action(cx));
         } else {
             let message = if length > MAX_CHARS {
                 "Use the CLI for prompts over 4096 characters."
@@ -399,11 +467,7 @@ impl Render for Inspector {
                     .child(message),
             );
         }
-        v_flex()
-            .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(self.toolbar(current.is_some() && self.session.previous().is_some(), cx))
+        frame
             .child(
                 h_flex()
                     .flex_1()
@@ -434,8 +498,16 @@ impl Render for Inspector {
 
 gpui_kit::actions!(inspector, [Quit]);
 
+#[derive(Parser)]
+struct Options {
+    /// Read and save the same YAML profiles as llm-guard-cli.
+    #[arg(long, default_value = "llm_providers.yaml")]
+    providers_config: PathBuf,
+}
+
 fn main() {
-    gpui_kit::application().with_assets(Assets).run(|cx| {
+    let args = Options::parse();
+    gpui_kit::application().with_assets(Assets).run(move |cx| {
         gpui_kit::init(cx);
         cx.bind_keys([KeyBinding::new("secondary-q", Quit, None)]);
         cx.on_action(|_: &Quit, cx| cx.quit());
@@ -460,7 +532,7 @@ fn main() {
         };
         let path = dirs::config_dir().map(|dir| dir.join("llm-guard").join("theme"));
         gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| Inspector::new(path, window, cx))
+            cx.new(|cx| Inspector::new(path, args.providers_config, window, cx))
         })
         .expect("could not open LLM-Guard Inspector");
         cx.activate(true);
@@ -474,10 +546,12 @@ mod tests {
 
     #[gpui_kit::test]
     fn switch_theme_and_compare_without_losing_scans(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("profiles.yaml");
         let (handle, view) = cx.update(|cx| {
             gpui_kit::init(cx);
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Inspector::new(None, window, cx))
+                cx.new(|cx| Inspector::new(None, config.clone(), window, cx))
             })
             .unwrap()
         });
@@ -501,6 +575,12 @@ mod tests {
             window.click("theme", cx);
             assert!(view.read(cx).diff.is_some());
             assert_eq!(cx.theme().is_dark(), initial);
+            window.click("providers", cx);
+            window.click("save-profile", cx);
+            let profiles = llm_guard_core::llm::ProviderProfiles::load(&config).unwrap();
+            assert_eq!(profiles.default_provider.as_deref(), Some("ollama"));
+            window.click("reload", cx);
+            window.click("inspect", cx);
             window.click("clear", cx);
             assert!(view.read(cx).session.revisions.is_empty());
             assert!(editor.read(cx).value().is_empty());

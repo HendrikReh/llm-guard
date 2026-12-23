@@ -67,6 +67,10 @@ fn apply(mode: ThemeMode, cx: &mut App) {
         colors.primary_foreground = color(0xffffff, 0x08251d);
         colors.primary_hover = color(0x00503f, 0x95f6d5);
         colors.primary_active = color(0x004232, 0x5bcba5);
+        colors.button_primary = colors.primary;
+        colors.button_primary_foreground = colors.primary_foreground;
+        colors.button_primary_hover = colors.primary_hover;
+        colors.button_primary_active = colors.primary_active;
         colors.ring = colors.primary;
         colors.selection = colors.primary.opacity(0.25);
         colors.warning = color(0x995510, 0xffc573);

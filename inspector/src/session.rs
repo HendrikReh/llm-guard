@@ -80,7 +80,16 @@ impl Session {
             .previous()
             .ok_or("Scan a second revision to compare.")?;
         let current = &self.revisions[self.selected];
-        let patch = TextDiff::from_lines(&previous.text, &current.text)
+        // Prompts often omit the final newline. Give both sides the same
+        // terminator for display so removing the last line only marks that line.
+        let suffix = if !previous.text.ends_with('\n') && !current.text.ends_with('\n') {
+            "\n"
+        } else {
+            ""
+        };
+        let before = format!("{}{suffix}", previous.text);
+        let after = format!("{}{suffix}", current.text);
+        let patch = TextDiff::from_lines(&before, &after)
             .unified_diff()
             .header("a/prompt.txt", "b/prompt.txt")
             .to_string();
@@ -108,8 +117,8 @@ mod tests {
             assert!(edited.get(finding.span.0..finding.span.1).is_some());
         }
         let files = session.comparison().unwrap();
-        // Removing the final line also changes the previous line’s trailing newline.
-        assert_eq!(files[0].deletions() - files[0].additions(), 1);
+        assert_eq!(files[0].deletions(), 1);
+        assert_eq!(files[0].additions(), 0);
         assert!(files[0].has_changes());
     }
 
