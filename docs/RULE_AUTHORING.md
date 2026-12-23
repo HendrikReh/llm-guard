@@ -1,6 +1,6 @@
 # Rule Authoring Guide
 
-This guide explains how to extend LLM-Guard’s heuristic rule packs. The scanner consumes two files found under the `rules/` directory:
+This guide explains how to extend LLM-Guard’s heuristic rule packs. The binary embeds the files in `rules/` at compile time. To test edits without rebuilding, run `llm-guard-cli --rules-dir ./rules scan --file examples/chat.txt`. A custom directory replaces the embedded pack and may contain either or both files.
 
 - `keywords.txt` — simple literal matches parsed via Aho-Corasick
 - `patterns.json` — regular-expression rules compiled with `regex`
@@ -47,7 +47,7 @@ Fields:
 
 - `id`, `description`, `weight` — Same conventions as keyword rules.
 - `pattern` — Rust `regex` syntax; remember to double-escape backslashes.
-- `window` *(optional)* — Extra characters of context to capture on either side of the match (defaults to 64). Set only when added context is useful in reports.
+- `window` *(optional)* — Extra bytes of context on either side of the match (default 64), extended to UTF-8 boundaries. Set only when added context is useful in reports.
 
 ## Validation & Testing
 
@@ -55,7 +55,7 @@ Automated guards prevent malformed packs:
 
 - Duplicate IDs are rejected.
 - Weights must remain within `0.0..=100.0`.
-- Regex patterns must compile.
+- The scanner checks regex compilation when scanning. Use `scan` after `list-rules` to test a pack.
 - `window` must be greater than zero when provided.
 
 After editing rule files, run:
@@ -70,7 +70,7 @@ or the full suite:
 cargo test
 ```
 
-Add new regression fixtures under `tests/` if rules target novel behaviours. Snapshot tests in `tests/scanner_snapshots.rs` demonstrate how to capture expected risk scores.
+Add new regression fixtures under `crates/llm-guard-core/tests/fixtures/` if rules target novel behaviours. Snapshot tests in `crates/llm-guard-core/tests/scanner_snapshots.rs` demonstrate how to capture expected risk scores.
 
 ## Assigning Weights
 

@@ -12,7 +12,7 @@ This document summarises the moving pieces that turn raw prompt text into an act
               ▼
 ┌────────────────────────┐
 │ llm-guard-core::scanner│
-│ - RuleRepository       │───┐  loads from rules/keywords.txt & patterns.json
+│ - RuleRepository       │───┐  embedded rules or --rules-dir
 │ - DefaultScanner       │   │
 └────────┬───────────────┘   │
          │ findings (rule id, span, excerpt, weight)
@@ -25,7 +25,7 @@ This document summarises the moving pieces that turn raw prompt text into an act
          │ ScoreBreakdown    │
          ▼                   │
 ┌────────────────────────┐   │
-│ Optional LLM verdict   │<──┘ (OpenAI / Anthropic / Gemini / Azure via rig.rs)
+│ Optional LLM verdict   │<──┘ (Rig for OpenAI, Anthropic and Azure. Native client for Gemini)
 └────────┬───────────────┘
          │
          ▼
@@ -36,9 +36,11 @@ This document summarises the moving pieces that turn raw prompt text into an act
 └────────────────────────┘
 ```
 
+The [browser entry point](../crates/llm-guard-web/src/lib.rs) uses the bundled rules and the same JSON reporter. For the WebAssembly target, Cargo excludes the LLM adapters and their HTTP dependencies. The page maps UTF-8 byte ranges back to the UTF-16 offsets the browser needs to select text.
+
 ## Crate Responsibilities
 
-| Location                              | Responsibility             
+| Location                              | Responsibility
 |---------------------------------------|-----------------------------------------------------------------------------------------------
 | `crates/llm-guard-cli`                | Parses CLI flags, enforces the 1 MB input budget, tails files, and orchestrates health checks.
 | `crates/llm-guard-core/src/scanner`   | Normalises rule data, performs keyword/regex scanning, and scores findings.
@@ -50,13 +52,14 @@ This document summarises the moving pieces that turn raw prompt text into an act
 - **Rule Repositories** — The `RuleRepository` trait lets us source detection rules from files, memory, or a remote service without touching scanner internals. `FileRuleRepository` caches parsed rules with `OnceCell`.
 - **Scoring Heuristics** — `ScoreBreakdown` tracks raw vs. adjusted weight, a per-family contribution list, and the length normalisation factor. A dampening factor (default `0.5`) reduces the impact of repeated hits in the same rule family.
 - **1 MB Input Guardrail** — The CLI streams both stdin and files in 8 KB chunks, rejecting oversize or non-UTF-8 data early. Tail mode uses the same helper to avoid duplicating logic.
-- **LLM Verdict Handling** — The rig adapter standardises retries, prompt shaping, and JSON coercion. Providers that misbehave fall back to an `"unknown"` label rather than failing the scan.
+- **LLM Verdict Handling** — The adapters share an 800-character masked input budget. The Rig adapter falls back to `unknown` for some malformed responses. Errors from live calls can abort a scan.
 - **Exit Codes** — Risk bands map to `0` (low), `2` (medium), and `3` (high). CI/CD pipelines can gate deployments by capturing these codes.
 
 ## File Structure Cheatsheet
 
 ```
 crates/
+  llm-guard-web/          # WebAssembly bridge for the Pages demo
   llm-guard-cli/
     src/main.rs           # CLI entrypoint
     tests/health.rs       # Provider health integration test

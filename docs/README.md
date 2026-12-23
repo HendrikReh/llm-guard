@@ -1,6 +1,6 @@
 # LLM-Guard Documentation
 
-This directory aggregates reference material for contributors and operators.
+[Try the browser scanner](https://hendrikreh.github.io/llm-guard/#scanner) or [install the CLI](../README.md#quick-start).
 
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — high-level system overview and data flow.
 - [RULE_AUTHORING.md](./RULE_AUTHORING.md) — guidance for extending keyword/regex packs.
@@ -10,4 +10,4 @@ This directory aggregates reference material for contributors and operators.
 - [RELEASE_CHECKLIST.md](./RELEASE_CHECKLIST.md) — tasks to complete before publishing a release.
 - [`ADR/`](./ADR/) — design decisions captured as lightweight ADRs.
 
-See `../PLAN.md` for the current development phase and outstanding documentation tasks.
+See [hackathon notes](HACKATHON.md) for the original development workflow.

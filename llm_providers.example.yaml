@@ -1,19 +1,15 @@
 # Example provider configuration for llm-guard.
-# Copy this file to `llm_providers.yaml` and replace the placeholder values
-# with your real credentials. The CLI will load this file by default.
+# Omit literal keys. Supply LLM_GUARD_API_KEY via the environment.
+# Choose a model supported by your provider and check any custom endpoints.
 providers:
   - name: "openai"
-    api_key: "OPENAI_API_KEY"
     model: "gpt-5"
   - name: "anthropic"
-    api_key: "ANTHROPIC_API_KEY"
     model: "claude-haiku-4-5"
     api_version: "2023-06-01"
   - name: "gemini"
-    api_key: "XXXX"
     model: "gemini-2.5-pro"
   - name: "azure"
-    api_key: "AZURE_OPENAI_KEY"
     endpoint: "https://your-resource.openai.azure.com"
     deployment: "gpt-5"
     api_version: "2024-02-15-preview"
