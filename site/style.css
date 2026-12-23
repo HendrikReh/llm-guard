@@ -203,7 +203,7 @@ textarea:focus { outline-width: 2px; outline-offset: 0 }
 .report { background: var(--report) }
 .report-head { min-height: 30px }
 .report .quiet { font-size: .79rem; color: var(--mint) }
-.quiet:hover, .info a:hover { text-decoration: underline; text-underline-offset: .25em }
+.quiet:hover, .info a:not(.primary):hover, summary:hover { text-decoration: underline; text-underline-offset: .25em }
 #status:not(.sr) { color: var(--muted); margin: 20px 0 }
 .score { align-items: baseline; gap: 8px; margin: 10px 0 16px; font-variant-numeric: tabular-nums }
 .score strong { font-size: 2.6rem; line-height: 1.1; letter-spacing: -.025em }
@@ -261,13 +261,28 @@ textarea:focus { outline-width: 2px; outline-offset: 0 }
 [data-theme="light"] .preview .day { display: block }
 .info h2 { margin: 10px 0 16px }
 .info p:not(.eyebrow) { color: var(--secondary); margin-bottom: 16px }
-.info a { color: var(--mint); font-weight: 550 }
+.info a:not(.primary), summary { color: var(--mint); font-weight: 550 }
+.info .actions { flex-wrap: wrap; gap: 12px 22px; margin-top: 22px }
+.info .note:last-child { color: var(--muted); margin-bottom: 0 }
+#preview { grid-template-columns: 1.13fr 1fr }
+#preview .preview { grid-area: 1 / 1 }
+summary { cursor: pointer }
+details pre {
+  margin-block: 14px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--report);
+  font-size: .82rem;
+  overflow: auto;
+}
+details p { font-size: .9rem; overflow-wrap: anywhere }
+.info > div { min-width: 0 }
 table { border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums }
 th, td { padding: 13px 6px; border-bottom: 1px solid var(--line); font-weight: 500 }
 td:last-child, th:last-child { text-align: right }
 thead th { color: var(--muted); font-size: .85rem }
 .dot { display: inline-block; margin-right: 10px; width: 9px; height: 9px; border-radius: 50%; background: currentColor }
-.terminal { min-width: 0 }
 .terminal .report-head { font-size: .85rem; padding: 12px 20px; border-bottom: 1px solid var(--line) }
 .terminal pre { padding: 20px; background: var(--bg); font-size: .84rem; line-height: 2; overflow-x: auto }
 footer { margin-top: 85px; border-top: 1px solid var(--line) }
@@ -289,7 +304,8 @@ footer .brand { font-size: 1rem }
   .art { position: absolute; width: 110px; top: 10px; right: -3%; z-index: -1 }
   h1 { font-size: clamp(2.5rem, 10.1vw, 3.9rem); margin-block: 23px 16px }
   .actions { margin-top: 22px }
-  .info { grid-template-columns: 1fr; gap: 25px }
+  .info, #preview { grid-template-columns: 1fr; gap: 25px }
+  #preview .preview { grid-area: auto }
   .section-title { flex-wrap: wrap; gap: 6px 14px; margin-bottom: 12px }
   .local { font-size: .78rem }
   .samples { gap: 6px }
@@ -301,8 +317,10 @@ footer .brand { font-size: 1rem }
   footer .wrap { padding-block: 26px; flex-wrap: wrap; gap: 14px 20px }
   footer .brand { width: 100% }
 }
-@media (max-width: 420px) {
+@media (max-width: 380px) {
   nav a[href="#install"] { display: none }
+  .terminal .report-head { padding-inline: 12px; font-size: .75rem }
+  .terminal .quiet { font-size: .78rem }
 }
 @media (max-width: 390px) {
   .editor, .report { padding: 14px }

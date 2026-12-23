@@ -2,13 +2,13 @@
 
 This document summarises the moving pieces that turn raw prompt text into an actionable risk report. It complements the detailed ADRs under `docs/ADR/`.
 
-## High-Level Flow
+## CLI data flow
 
 ```
         ┌────────────┐
         │ CLI Inputs │  (stdin | file | --tail)
         └─────┬──────┘
-              │ UTF-8, <= 1 MB enforced
+              │ UTF-8, 1 MB by default
               ▼
 ┌────────────────────────┐
 │ llm-guard-core::scanner│
@@ -36,13 +36,19 @@ This document summarises the moving pieces that turn raw prompt text into an act
 └────────────────────────┘
 ```
 
+## Desktop and browser
+
+[Inspector](INSPECTOR.md) runs the core scanner in a separate GPUI workspace. The editor keeps up to five recent scans in memory. The [request preview](../inspector/src/providers/preview.rs) works on a separate draft, so editing the excerpt leaves the prompt and the scan report intact. Only confirmation sends the prepared request.
+
 The [browser entry point](../crates/llm-guard-web/src/lib.rs) uses the bundled rules and the same JSON reporter. For the WebAssembly target, Cargo excludes the LLM adapters and their HTTP dependencies. The page maps UTF-8 byte ranges back to the UTF-16 offsets the browser needs to select text.
 
 ## Crate Responsibilities
 
 | Location                              | Responsibility
 |---------------------------------------|-----------------------------------------------------------------------------------------------
-| `crates/llm-guard-cli`                | Parses CLI flags, enforces the 1 MB input budget, tails files, and orchestrates health checks.
+| `crates/llm-guard-cli`                | Parses CLI flags, enforces the configured input limit, tails files, and orchestrates health checks.
+| `crates/llm-guard-web`                | Exposes the local scanner and its input limit to the GitHub Pages demo.
+| `inspector`                           | Provides the native macOS editor, revision comparison, profile settings and request preview.
 | `crates/llm-guard-core/src/scanner`   | Normalises rule data, performs keyword/regex scanning, and scores findings.
 | `crates/llm-guard-core/src/report.rs` | Renders human-readable and JSON summaries, including the risk band.
 | `crates/llm-guard-core/src/llm`       | Handles provider-specific verdict enrichment and rig.rs integration.
@@ -51,13 +57,16 @@ The [browser entry point](../crates/llm-guard-web/src/lib.rs) uses the bundled r
 
 - **Rule Repositories** — The `RuleRepository` trait lets us source detection rules from files, memory, or a remote service without touching scanner internals. `FileRuleRepository` caches parsed rules with `OnceCell`. The CLI calls `DefaultScanner::prepare` before reading input to compile and reuse matchers across snapshots.
 - **Scoring Heuristics** — `ScoreBreakdown` tracks raw vs. adjusted weight, a per-family contribution list, and the length normalisation factor. A dampening factor (default `0.5`) reduces the impact of repeated hits in the same rule family.
-- **1 MB Input Guardrail** — The CLI streams both stdin and files in 8 KB chunks, rejecting oversize or non-UTF-8 data early. Tail mode uses the same helper to avoid duplicating logic.
-- **LLM Verdict Handling** — All adapters mask the full input before applying the profile’s `max_excerpt_chars` limit (default 800). The Rig adapter falls back to `unknown` for some malformed responses. A failed call produces a warning and a local report with a null verdict.
+- **Input limit** — The CLI reads stdin and files in 8 KB chunks and rejects oversized or invalid UTF-8 input. Tail mode uses the same [configurable limit](USAGE.md#input-limit), which defaults to 1,000,000 bytes.
+- **Provider requests** — [ReviewOptions](../crates/llm-guard-core/src/llm/review.rs) masks the full input before applying `max_excerpt_chars` (default 800). It takes the first `max_findings` matches in descending weight order (default eight). A zero limit leaves an empty list. With `include_scan_details: false`, the serialized scan context contains only the excerpt. The local report retains all findings.
+- **Model verdicts** — The Rig adapter falls back to `unknown` for some malformed responses. A failed call produces a warning and a local CLI report with a null verdict.
 - **Exit Codes** — Risk bands map to `0` (low), `2` (medium), and `3` (high). CI/CD pipelines can gate deployments by capturing these codes.
 
 ## File Structure Cheatsheet
 
 ```
+inspector/               # Standalone GPUI workspace
+site/                    # GitHub Pages source and Inspector screenshots
 crates/
   llm-guard-web/          # WebAssembly bridge for the Pages demo
   llm-guard-cli/

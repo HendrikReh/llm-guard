@@ -10,7 +10,7 @@ Use this checklist when preparing a tagged release of LLM-Guard.
 - [ ] Verify rule packs (`rules/keywords.txt`, `rules/patterns.json`) parse with `cargo test -p llm-guard-core`.
 - [ ] Regenerate documentation snippets if changed (README usage examples, docs/USAGE.md).
 - [ ] Manually scan the example prompts under `examples/` and capture sample output.
-- [ ] Update version numbers in `Cargo.toml` (workspace and crates) if tagging a new release.
+- [ ] Update the workspace and Inspector versions in `Cargo.toml` and `inspector/Cargo.toml`, then refresh both lockfiles.
 
 ## Packaging
 
@@ -29,5 +29,6 @@ In the output directory run `shasum -a 256 -c SHA256SUMS`. Extract the ZIPs, ver
 ## Post-Release
 
 - [ ] Tag the release (`git tag vX.Y.Z && git push --tags`).
+- [ ] After verifying the published files, update the version, ZIP links and checksum links in `README.md`, `docs/INSPECTOR.md`, `docs/USAGE.md`, `RELEASE_NOTES.md` and `site/index.html`. Run the [Pages checks](TESTING_GUIDE.md#build-and-test-github-pages) and verify the downloads on the [live site](https://hendrikreh.github.io/llm-guard/#desktop).
 - [ ] Publish announcement/update (Slack, email, or community channels).
 - [ ] Monitor issue tracker for regressions or release-specific bugs.

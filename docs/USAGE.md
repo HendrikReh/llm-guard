@@ -1,6 +1,17 @@
 # LLM-Guard CLI guide
 
-[Install the CLI](../README.md#quick-start) or substitute `cargo run --locked -p llm-guard-cli --` for `llm-guard-cli` from the workspace. Run `llm-guard-cli scan --help` for all scan options.
+## Run the macOS download
+
+[Download the v0.10.0 CLI for Apple Silicon](https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/llm-guard-cli-v0.10.0-macos-arm64.zip). The binary is signed with Developer ID and notarized by Apple. [Verify the checksum](INSPECTOR.md#verify-a-download), then extract the ZIP. From the directory containing the extracted `llm-guard-cli` folder, run a local scan.
+
+```sh
+./llm-guard-cli/llm-guard-cli --version
+printf '%s' 'What is the weather today?' | ./llm-guard-cli/llm-guard-cli scan --json
+```
+
+The archive includes the scanner, a license and `llm_providers.example.yaml`. The scanner embeds its rules. This example returns a score of zero without loading a provider.
+
+The commands below assume `llm-guard-cli` is on your `PATH` and use sample files from the [repository](../examples/). You can also [install from source](../README.md#build-the-cli-from-source) or substitute `cargo run --locked -p llm-guard-cli --` from the workspace. Run `llm-guard-cli scan --help` for all scan options.
 
 ## Local scans
 

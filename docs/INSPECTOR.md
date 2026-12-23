@@ -1,6 +1,22 @@
 # LLM-Guard Inspector
 
-On Apple Silicon, download the Inspector ZIP from [GitHub Releases](https://github.com/HendrikReh/llm-guard/releases/latest). Extract it and move **LLM-Guard Inspector** to Applications. The installed app saves profiles in `~/Library/Application Support/llm-guard/llm_providers.yaml`.
+## Install on macOS
+
+1. [Download Inspector v0.10.0 for Apple Silicon](https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/LLM-Guard-Inspector-v0.10.0-macos-arm64.zip). The app is signed with Developer ID and notarized by Apple.
+2. Extract the ZIP and move **LLM-Guard Inspector.app** to **Applications**.
+3. Open Inspector to try the built-in example. Local scans work without a provider or API key. The installed app saves profiles in `~/Library/Application Support/llm-guard/llm_providers.yaml`.
+
+### Verify a download
+
+Before extracting the archive, compare its SHA-256 digest with the corresponding line in [SHA256SUMS](https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/SHA256SUMS). Run the command from the folder containing the ZIP.
+
+```sh
+shasum -a 256 LLM-Guard-Inspector-v0.10.0-macos-arm64.zip
+```
+
+For the [CLI](USAGE.md#run-the-macos-download), substitute `llm-guard-cli-v0.10.0-macos-arm64.zip`. If you downloaded both ZIPs and the checksum file into one folder, `shasum -a 256 -c SHA256SUMS` should report `OK` for both archives.
+
+### Run from source
 
 To run the native [GPUI](https://gpui.rs/) app from source, use stable Rust from the repository root. Inspector has a separate Cargo workspace so installing the CLI never builds the desktop toolkit.
 
@@ -12,7 +28,10 @@ cargo run --locked --manifest-path inspector/Cargo.toml
 
 The example opens with three matches and a score of 60. Click a finding to select its exact text. Remove the last line, choose **Scan prompt**, then **Compare**. The score drops by 22.5 points and the comparison shows the removed line. **Inspect** returns to the editable prompt.
 
-![The native editor and its highlighted findings in dark mode](../site/inspector-dark.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../site/inspector-dark.png">
+  <img src="../site/inspector-light.png" alt="Inspector highlights three matches in the example prompt and shows how each contributes to the score." width="1000">
+</picture>
 
 Each local scan handles up to 4,096 characters. The last five distinct consecutive revisions stay in memory. Edit a revision and rescan to append a new one. **Compare** always uses the preceding scan. **Clear session** discards the editor contents and history. Use the CLI for longer inputs and custom rule packs.
 
@@ -42,7 +61,14 @@ Choose **Send masked excerpt** to open a local preview. Check the profile, model
 | **Scan details** | The original risk score and band, the number of findings shown out of the full scan, the profile limit and the selected rule IDs, byte ranges and weights. The tab says **Local only** when these are excluded. |
 | **Request JSON** | The complete, read-only body updates as you edit the excerpt or toggle scan details. Authentication header values stay hidden. |
 
-For example, replace a customer name with `[customer]`, then open **Request JSON** to check the replacement. If an edit introduces a recognized secret, choose **Apply masking** or remove the sensitive text before confirming. If the draft exceeds the profile limit before or after masking, Inspector hides the outdated JSON and disables sending until you shorten the text. [Masking can miss secrets](SECURITY.md).
+In the example below, **Max findings** is set to two. The local scan still has three matches and a score of 60. The request includes only the two highest-weight matches, `CODE_INJECTION` and `PROMPT_LEAK`. A finding can refer to text beyond the excerpt because the scanner scores the whole prompt.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../site/inspector-findings-dark.png">
+  <img src="../site/inspector-findings-light.png" alt="Inspector previews two of three findings for an Ollama request. The local score remains 60 out of 100." width="1000">
+</picture>
+
+To remove a customer name, replace it with `[customer]` in **Masked excerpt**, then open **Request JSON** to check the replacement. If an edit introduces a recognized secret, choose **Apply masking** or remove the sensitive text before confirming. If the draft exceeds the profile limit before or after masking, Inspector hides the outdated JSON and disables sending until you shorten the text. [Masking can miss secrets](SECURITY.md).
 
 **Cancel** or **Escape** discards your edits. Your original prompt and scan history stay unchanged. To update the findings, edit the main prompt and scan again.
 

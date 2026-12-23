@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#0b1014">
-  <meta name="description" content="Scan prompts locally for signs of prompt injection. Explore matched rules, review the risk score, and install the open-source Rust CLI.">
+  <meta name="description" content="Scan prompts locally for signs of prompt injection. Try the WebAssembly scanner, download Inspector for macOS or install the Rust CLI.">
   <title>LLM-Guard · Local prompt injection scanner</title>
   <link rel="icon" href="./llm-guard.svg" type="image/svg+xml">
   <script src="./theme.js"></script>
@@ -20,7 +20,7 @@
       <a href="#scanner">Scanner</a>
       <a href="#scoring">Scoring</a>
       <a href="#desktop">Desktop</a>
-      <a href="#install">Install</a>
+      <a href="#install">CLI</a>
       <a class="github" href="https://github.com/HendrikReh/llm-guard">GitHub <span aria-hidden="true">↗</span></a>
       <button type="button" id="theme" hidden aria-label="Switch theme">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -33,12 +33,12 @@
   <main>
     <div class="wrap hero">
       <div>
-        <p class="eyebrow"><span aria-hidden="true">&gt;_</span> Open-source Rust CLI</p>
+        <p class="eyebrow"><span aria-hidden="true">&gt;_</span> Open source · Rust</p>
         <h1>Scan for prompt<br><em>injection.</em></h1>
         <p class="intro">LLM-Guard checks prompts locally. See which rules matched, where they matched, and how they shaped the risk score.</p>
         <div class="actions">
           <a class="primary" href="#scanner">Try the scanner <span aria-hidden="true">↓</span></a>
-          <a class="secondary" href="#install">Install the CLI</a>
+          <a class="secondary" href="#desktop">Get Inspector</a>
         </div>
       </div>
       <svg class="art" viewBox="0 0 540 410" fill="none" aria-hidden="true">
@@ -162,10 +162,14 @@
 
     <section class="wrap info" id="desktop">
       <div>
-        <p class="eyebrow">Native desktop app</p>
-        <h2>Compare prompt edits</h2>
-        <p>LLM-Guard Inspector highlights matches and shows how a revision changes the score. Run local scans in the GPUI editor and configure optional model reviews with the same profiles as the CLI.</p>
-        <a href="https://github.com/HendrikReh/llm-guard/blob/main/docs/INSPECTOR.md">Run Inspector on macOS ↗</a>
+        <p class="eyebrow">macOS · Apple Silicon · v0.10.0</p>
+        <h2>LLM-Guard Inspector</h2>
+        <p>Select a finding to highlight the matching text. Edit the prompt and compare revisions to see what changed the score. The native GPUI app runs these scans locally, even offline.</p>
+        <div class="actions">
+          <a class="primary" href="https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/LLM-Guard-Inspector-v0.10.0-macos-arm64.zip">Download Inspector <span aria-hidden="true">↓</span></a>
+          <a href="https://github.com/HendrikReh/llm-guard/blob/main/docs/INSPECTOR.md">Setup guide ↗</a>
+        </div>
+        <p class="note">Signed · Notarized by Apple · <a href="https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/SHA256SUMS">SHA256SUMS</a></p>
       </div>
       <a class="preview" href="https://github.com/HendrikReh/llm-guard/blob/main/docs/INSPECTOR.md">
         <img class="night" loading="lazy" src="./inspector-dark.png" width="1000" height="670" alt="Desktop guide for LLM-Guard Inspector, showing a high-risk example with three highlighted matches">
@@ -173,15 +177,46 @@
       </a>
     </section>
 
+    <section class="wrap info" id="preview">
+      <div>
+        <p class="eyebrow">Optional model review</p>
+        <h2>Choose what you share</h2>
+        <p>In Inspector, <strong>Send masked excerpt</strong> opens a local preview. Edit the text or turn off <strong>Include scan details</strong>. Check the destination and <strong>Request JSON</strong> before choosing <strong>Confirm &amp; send</strong>.</p>
+        <p>Set the excerpt length and finding limit for <a href="https://github.com/HendrikReh/llm-guard/blob/main/docs/INSPECTOR.md#configure-the-same-profiles-in-yaml">each provider</a> in the app or YAML. With <strong>Max findings</strong> set to two, only the two highest-weight matches go into this request. All three stay in the local report.</p>
+        <details>
+          <summary>View the Ollama profile in YAML</summary>
+          <pre tabindex="0" aria-label="Example llm_providers.yaml"><code>default_provider: private-desk
+providers:
+  - name: private-desk
+    provider: ollama
+    model: llama3.2
+    endpoint: http://127.0.0.1:11434/v1
+    max_excerpt_chars: 256
+    max_findings: 2
+    include_scan_details: true</code></pre>
+          <p>Use <code>max_findings: 0</code> to share the score and band without individual matches. Set <code>include_scan_details: false</code> to keep all scan details local.</p>
+          <a href="https://github.com/HendrikReh/llm-guard/blob/main/llm_providers.example.yaml">More example profiles ↗</a>
+        </details>
+      </div>
+      <a class="preview" href="https://github.com/HendrikReh/llm-guard/blob/main/docs/INSPECTOR.md#review-a-request-before-sending">
+        <img class="night" loading="lazy" src="./inspector-findings-dark.png" width="1000" height="670" alt="Request preview guide. Inspector shows two of three findings for an Ollama request. The score remains 60 out of 100.">
+        <img class="day" loading="lazy" src="./inspector-findings-light.png" width="1000" height="670" alt="Request preview guide. Inspector shows two of three findings for an Ollama request. The score remains 60 out of 100.">
+      </a>
+    </section>
+
     <section class="wrap info" id="install">
       <div>
-        <p class="eyebrow">Quick start</p>
+        <p class="eyebrow">Command line · v0.10.0</p>
         <h2>Install the CLI</h2>
-        <p>With Git and stable Rust installed, run these commands to build the CLI and scan a file. The default rules come with the binary. Local scans need no API key.</p>
-        <a href="https://github.com/HendrikReh/llm-guard/blob/main/docs/USAGE.md">Read the CLI guide ↗</a>
+        <p>Download the macOS binary for Apple Silicon or build from source with Git and stable Rust. Scan a file or pipe in text. The CLI includes the default rules and supports JSON output.</p>
+        <div class="actions">
+          <a class="primary" href="https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/llm-guard-cli-v0.10.0-macos-arm64.zip">Download CLI <span aria-hidden="true">↓</span></a>
+          <a href="https://github.com/HendrikReh/llm-guard/blob/main/docs/USAGE.md">CLI guide ↗</a>
+        </div>
+        <p class="note">Signed · Notarized by Apple · <a href="https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/SHA256SUMS">SHA256SUMS</a></p>
       </div>
       <div class="terminal">
-        <div class="report-head"><span class="mono">Terminal</span><button type="button" id="copy" class="quiet">Copy commands</button></div>
+        <div class="report-head"><span class="mono">Build from source</span><button type="button" id="copy" class="quiet">Copy commands</button></div>
         <pre tabindex="0" aria-label="Installation commands"><code id="commands">git clone https://github.com/HendrikReh/llm-guard.git
 cd llm-guard
 cargo install --locked --path crates/llm-guard-cli
@@ -193,6 +228,7 @@ llm-guard-cli scan --file examples/prompt_safe.txt</code></pre>
     <div class="wrap">
       <a class="brand" href="#top"><img src="./llm-guard.svg" alt="" width="26" height="26">LLM-Guard</a>
       <a href="https://github.com/HendrikReh">Hendrik Reh</a>
+      <a href="https://github.com/HendrikReh/llm-guard/releases/tag/v0.10.0">Release notes</a>
       <a href="https://github.com/HendrikReh/llm-guard/blob/main/docs/SECURITY.md">Limitations</a>
       <a href="https://github.com/HendrikReh/llm-guard/blob/main/LICENSE">MIT License</a>
     </div>

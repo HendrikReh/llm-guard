@@ -74,7 +74,9 @@ node scripts/test-pages.mjs
 python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
 
-Open [the local demo](http://127.0.0.1:8000/) and check the sample buttons, match selection, JSON view and a custom prompt. The Node check compares browser and CLI reports for all three example files and verifies the demo’s input limit. Avoid editing generated files. Change `site/` or `crates/llm-guard-web/` and rebuild.
+Open [the local demo](http://127.0.0.1:8000/) and check the sample buttons, match selection, JSON view and a custom prompt. Switch themes and confirm both Inspector screenshots change. Expand the YAML example at desktop and phone widths.
+
+The Node check compares browser and CLI reports for all three example files, verifies the demo’s input limit and checks the README and site download URLs against the linked release tag. It runs offline after the build. Change `site/` or `crates/llm-guard-web/` and rebuild to refresh `dist/`.
 
 ## Quick Reference
 

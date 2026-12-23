@@ -3,8 +3,8 @@
 <p align="center">A local prompt injection scanner for the terminal, desktop and browser.</p>
 <p align="center">
   <a href="https://hendrikreh.github.io/llm-guard/#scanner"><strong>Try the scanner</strong></a> ·
-  <a href="#quick-start">Install the CLI</a> ·
-  <a href="docs/INSPECTOR.md">Desktop app</a> ·
+  <a href="#quick-start">Download v0.10.0</a> ·
+  <a href="docs/INSPECTOR.md">Inspector guide</a> ·
   <a href="docs/USAGE.md">CLI guide</a> ·
   <a href="docs/RULE_AUTHORING.md">Write rules</a>
 </p>
@@ -15,11 +15,22 @@
 
 Scan a prompt or chat transcript for attempts to override instructions, reveal hidden prompts, or run commands. LLM-Guard shows the matching rules, byte ranges, excerpts, and the calculation behind each score. Use JSON and exit codes to route flagged inputs for review.
 
-The [browser demo](https://hendrikreh.github.io/llm-guard/) runs the same Rust scanner via WebAssembly. Prompts stay in your browser. The demo follows your system appearance until you pick light or dark mode. Only that preference is saved locally. The CLI also runs locally by default. Sending an excerpt to a model requires `--with-llm`.
+The [browser scanner](https://hendrikreh.github.io/llm-guard/#scanner) runs the same Rust code via WebAssembly. It never uploads or saves prompts. Only your theme preference is saved locally. [Inspector](#native-desktop-app) and the [CLI](docs/USAGE.md) also scan locally. Optional model reviews require **Confirm & send** in Inspector or `--with-llm` in the CLI.
 
 > **Proof of concept.** Rule matching can miss harmful prompts and flag legitimate ones. A low score cannot establish that an instruction is safe to execute. [Read the limitations](docs/SECURITY.md).
 
 ## Quick start
+
+### Download for macOS on Apple Silicon
+
+Both [v0.10.0](https://github.com/HendrikReh/llm-guard/releases/tag/v0.10.0) downloads are signed with Developer ID and notarized by Apple. You can [verify the ZIPs](docs/INSPECTOR.md#verify-a-download) against the published [SHA256SUMS](https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/SHA256SUMS).
+
+| Download | After extracting the ZIP |
+| --- | --- |
+| [LLM-Guard Inspector](https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/LLM-Guard-Inspector-v0.10.0-macos-arm64.zip) | Move **LLM-Guard Inspector.app** to **Applications**. Open it and select a finding in the example prompt. |
+| [Command-line scanner](https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/llm-guard-cli-v0.10.0-macos-arm64.zip) | Run `./llm-guard-cli/llm-guard-cli --version` from the directory containing the extracted folder. [Scan your first prompt](docs/USAGE.md#run-the-macos-download). |
+
+### Build the CLI from source
 
 Install Git and stable Rust with Cargo, then run these commands from a terminal.
 
@@ -90,30 +101,44 @@ A CLI syntax error can also exit with `2`. Check for a valid JSON report before 
 
 ## Native desktop app
 
-On Apple Silicon, download the Inspector ZIP from [GitHub Releases](https://github.com/HendrikReh/llm-guard/releases/latest), extract it and move **LLM-Guard Inspector** to Applications. To run the [GPUI Inspector](docs/INSPECTOR.md) from source on macOS, use the repository root.
+In [LLM-Guard Inspector](docs/INSPECTOR.md), select a finding to highlight its text. Edit the prompt, choose **Scan prompt**, then **Compare** to see how the score changed. The sun and moon switch between light and dark themes.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/inspector-dark.png">
+  <img src="site/inspector-light.png" alt="Inspector highlights three matches in the example prompt and shows how each contributes to the score." width="1000">
+</picture>
+
+[Download Inspector](#quick-start) or run the native GPUI app from the repository root on macOS.
 
 ```sh
 cargo run --locked --manifest-path inspector/Cargo.toml
 ```
 
-Click a finding to select its text, edit the prompt and choose **Compare** after rescanning. The sun and moon switch between light and dark themes. **Providers** manages the same [YAML profiles](llm_providers.example.yaml) as the CLI. Local scans run independently of optional model requests.
-
-In **Providers**, set **Masked excerpt limit**, **Max findings** and **Include scan details by default** for each profile, then choose **Save & use**. The CLI reads the same [YAML settings](docs/INSPECTOR.md#configure-the-same-profiles-in-yaml). Use `max_findings: 0` to share the score and risk band without individual findings.
-
-Choose **Send masked excerpt** to [review the request](docs/INSPECTOR.md#review-a-request-before-sending). Edit the **Masked excerpt** or change **Include scan details** for this request only. **Request JSON** updates immediately. Only **Confirm & send** contacts the provider. Press **Escape** to cancel.
-
-![LLM-Guard Inspector with a highlighted example prompt](site/inspector-dark.png)
-
 ## Optional model verdicts
 
-Try the provider path without credentials or network access.
+Inspector and the CLI support Gemini, Anthropic, OpenAI, OpenRouter, Ollama, oMLX, Hermes and Azure OpenAI. In **Providers**, select a profile, adjust the settings below and choose **Save & use**. You can also edit the [same fields in YAML](docs/INSPECTOR.md#configure-the-same-profiles-in-yaml).
+
+| Inspector setting | YAML key | Default | What the provider receives |
+| --- | --- | --- | --- |
+| Masked excerpt limit | `max_excerpt_chars` | `800` | Up to this many characters after masking. A short prompt can fit in full. |
+| Max findings | `max_findings` | `8` | The highest-weight matches first. Zero keeps individual matches local while sharing the score and band. |
+| Include scan details by default | `include_scan_details` | `true` | Set to `false` to omit the score, band and findings together. |
+
+In Inspector, **Send masked excerpt** opens a [local preview](docs/INSPECTOR.md#review-a-request-before-sending). Edit the excerpt or toggle **Include scan details** for this request. **Request JSON** updates immediately. Check for any secrets the mask missed, then choose **Confirm & send** or press **Escape** to cancel.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/inspector-findings-dark.png">
+  <img src="site/inspector-findings-light.png" alt="Inspector previews two of three findings for an Ollama request. The local score remains 60 out of 100." width="1000">
+</picture>
+
+The CLI applies the saved settings without a preview. Try the offline `noop` provider without credentials or network access.
 
 ```sh
 llm-guard-cli scan --file examples/prompt_safe.txt --with-llm --provider noop
 llm-guard-cli health --provider noop --dry-run
 ```
 
-The CLI and Inspector support Gemini, Anthropic, OpenAI, OpenRouter, Ollama, oMLX, Hermes and Azure OpenAI. By default, a live provider receives up to 800 characters of masked input, the score, band and metadata for up to eight findings. The verdict leaves the heuristic score and exit code unchanged. [Provider setup](docs/USAGE.md#optional-providers) · [Data handling](docs/SECURITY.md)
+A model verdict leaves the local findings, score and exit code unchanged. [Example profiles](llm_providers.example.yaml) · [CLI setup](docs/USAGE.md#optional-providers) · [Data handling](docs/SECURITY.md)
 
 ## Development
 
