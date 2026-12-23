@@ -3,7 +3,8 @@
 <p align="center">A local prompt injection scanner for the terminal, desktop and browser.</p>
 <p align="center">
   <a href="https://hendrikreh.github.io/llm-guard/#scanner"><strong>Try the scanner</strong></a> ·
-  <a href="#quick-start">Download v0.10.0</a> ·
+  <a href="#install-with-homebrew">Homebrew</a> ·
+  <a href="#download-for-macos-on-apple-silicon">Download v0.10.0</a> ·
   <a href="docs/INSPECTOR.md">Inspector guide</a> ·
   <a href="docs/USAGE.md">CLI guide</a> ·
   <a href="docs/RULE_AUTHORING.md">Write rules</a>
@@ -20,6 +21,22 @@ The [browser scanner](https://hendrikreh.github.io/llm-guard/#scanner) runs the 
 > **Proof of concept.** Rule matching can miss harmful prompts and flag legitimate ones. A low score cannot establish that an instruction is safe to execute. [Read the limitations](docs/SECURITY.md).
 
 ## Quick start
+
+### Install with Homebrew
+
+Add the project’s [Homebrew tap](https://docs.brew.sh/Taps) once. Run either install command, or both.
+
+```sh
+brew tap hendrikreh/llm-guard https://github.com/HendrikReh/llm-guard.git
+
+# CLI on macOS or Linux
+brew install hendrikreh/llm-guard/llm-guard-cli
+
+# Inspector on macOS with Apple Silicon
+brew install --cask hendrikreh/llm-guard/llm-guard-inspector
+```
+
+The [CLI formula](Formula/llm-guard-cli.rb) builds the tagged source with Rust. Check it with `llm-guard-cli --version`. The [Inspector cask](Casks/llm-guard-inspector.rb) installs the signed, notarized GPUI app in Applications. If you already have the identical app from the ZIP, [let Homebrew adopt it](docs/INSPECTOR.md#install-with-homebrew).
 
 ### Download for macOS on Apple Silicon
 

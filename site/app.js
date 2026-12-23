@@ -138,20 +138,25 @@ for (const button of presets) {
   });
 }
 
-byId("copy").addEventListener("click", async event => {
-  const button = event.currentTarget;
-  try {
-    await navigator.clipboard.writeText(byId("commands").textContent);
-    button.textContent = "Copied!";
-  } catch {
-    const range = document.createRange();
-    range.selectNodeContents(byId("commands"));
-    window.getSelection().removeAllRanges();
-    window.getSelection().addRange(range);
-    button.textContent = "Selection ready to copy";
-  }
-  setTimeout(() => { button.textContent = "Copy commands"; }, 2400);
-});
+for (const button of document.querySelectorAll("[data-copy]")) {
+  const commands = byId(button.dataset.copy);
+  const label = button.textContent;
+  let reset;
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(commands.textContent);
+      button.textContent = "Copied!";
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(commands);
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(range);
+      button.textContent = "Text selected";
+    }
+    clearTimeout(reset);
+    reset = setTimeout(() => { button.textContent = label; }, 2400);
+  });
+}
 
 updateInput();
 try {

@@ -8,13 +8,31 @@ import init, { max_input_chars, scan } from "../dist/scanner.js";
 
 const html = readFileSync("dist/index.html", "utf8");
 // Published binaries can lag the development version. Use the linked release as the reference.
-const releases = "https://github.com/HendrikReh/llm-guard/releases";
+const repo = "https://github.com/HendrikReh/llm-guard";
+const releases = `${repo}/releases`;
 const tag = html.match(/href="[^"]+\/releases\/tag\/(v\d+\.\d+\.\d+)"/)?.[1];
 assert.ok(tag && html.includes(`href="${releases}/tag/${tag}"`), "Missing release link");
 const downloads = ["LLM-Guard-Inspector", "llm-guard-cli"].map(name => `${name}-${tag}-macos-arm64.zip`);
 downloads.push("SHA256SUMS");
 const expected = new Set(downloads.map(file => `${releases}/download/${tag}/${file}`));
+const tap = "hendrikreh/llm-guard";
+const addTap = `brew tap ${tap} ${repo}.git`;
+const formula = readFileSync("Formula/llm-guard-cli.rb", "utf8");
+const cask = readFileSync("Casks/llm-guard-inspector.rb", "utf8");
+assert.ok(formula.includes(`url "${repo}/archive/refs/tags/${tag}.tar.gz"`), "CLI formula release mismatch");
+assert.ok(cask.includes(`version "${tag.slice(1)}"`), "Inspector cask release mismatch");
+const installs = {
+  "brew-cli": `brew install ${tap}/llm-guard-cli`,
+  "brew-app": `brew install --cask ${tap}/llm-guard-inspector`,
+};
+for (const [id, command] of Object.entries(installs)) {
+  assert.ok(html.includes(`data-copy="${id}"`), `Missing copy button for ${id}`);
+  assert.ok(html.includes(`<code id="${id}">${addTap}\n${command}</code>`), `Incorrect commands for ${id}`);
+}
 for (const [name, text] of [["Pages", html], ["README", readFileSync("README.md", "utf8")]]) {
+  for (const command of [addTap, ...Object.values(installs)]) {
+    assert.ok(text.includes(command), `${name} is missing ${command}`);
+  }
   const links = text.match(/https:\/\/github\.com\/[^\s")]+\/releases\/download\/[^\s")]+/g);
   assert.deepEqual(new Set(links), expected, `${name} must link to the ${tag} app, CLI and checksums`);
 }
@@ -24,7 +42,7 @@ for (const [, asset] of html.matchAll(/src="\.\/([^"]+)"/g)) {
 }
 const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
 assert.equal(ids.length, new Set(ids).size, "Each page element needs a unique ID");
-for (const [, id] of html.matchAll(/(?:href="#|for="|aria-describedby=")([^"]+)"/g)) {
+for (const [, id] of html.matchAll(/(?:href="#|for="|aria-describedby="|aria-labelledby="|data-copy=")([^"]+)"/g)) {
   assert.ok(ids.includes(id), "Missing target " + id);
 }
 for (const [, id] of readFileSync("dist/app.js", "utf8").matchAll(/byId\("([^"]+)"\)/g)) {

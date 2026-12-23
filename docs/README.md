@@ -1,6 +1,6 @@
 # LLM-Guard Documentation
 
-[Try the browser scanner](https://hendrikreh.github.io/llm-guard/#scanner) · [Download Inspector or the CLI](../README.md#quick-start) · [Release notes](../RELEASE_NOTES.md)
+[Try the browser scanner](https://hendrikreh.github.io/llm-guard/#scanner) · [Install with Homebrew](../README.md#install-with-homebrew) · [Download for macOS](../README.md#download-for-macos-on-apple-silicon) · [Release notes](../RELEASE_NOTES.md)
 
 ## Using LLM-Guard
 
