@@ -98,7 +98,7 @@ cargo run --locked --manifest-path inspector/Cargo.toml
 
 Click a finding to select its text, edit the prompt and choose **Compare** after rescanning. The sun and moon switch between light and dark themes. **Providers** manages the same [YAML profiles](llm_providers.example.yaml) as the CLI. Local scans run independently of optional model requests.
 
-Choose **Send masked excerpt** to [review the request](docs/INSPECTOR.md#review-a-request-before-sending). Edit the **Masked excerpt** without changing your scan. **Request JSON** updates as you edit. Only **Confirm & send** contacts the provider. Press **Escape** to cancel.
+Choose **Send masked excerpt** to [review the request](docs/INSPECTOR.md#review-a-request-before-sending). Edit the **Masked excerpt** and turn off **Include scan details** to keep scores and findings local. **Request JSON** updates immediately. Only **Confirm & send** contacts the provider. Press **Escape** to cancel.
 
 ![LLM-Guard Inspector with a highlighted example prompt](site/inspector-dark.png)
 
@@ -111,7 +111,7 @@ llm-guard-cli scan --file examples/prompt_safe.txt --with-llm --provider noop
 llm-guard-cli health --provider noop --dry-run
 ```
 
-The CLI and Inspector support Gemini, Anthropic, OpenAI, OpenRouter, Ollama, oMLX, Hermes and Azure OpenAI. A live provider receives up to 800 characters of masked input, the score, band and metadata for up to eight findings. The verdict leaves the heuristic score and exit code unchanged. [Provider setup](docs/USAGE.md#optional-providers) · [Data handling](docs/SECURITY.md)
+The CLI and Inspector support Gemini, Anthropic, OpenAI, OpenRouter, Ollama, oMLX, Hermes and Azure OpenAI. By default, a live provider receives up to 800 characters of masked input, the score, band and metadata for up to eight findings. The verdict leaves the heuristic score and exit code unchanged. [Provider setup](docs/USAGE.md#optional-providers) · [Data handling](docs/SECURITY.md)
 
 ## Development
 

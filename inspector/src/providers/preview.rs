@@ -5,6 +5,7 @@ use gpui_kit::{
         dialog::DialogEntrance,
         h_flex,
         input::{Editor, EditorState, InputEvent},
+        switch::Switch,
         v_flex, ActiveTheme, Disableable, Selectable, Sizable, WindowExt,
     },
     div,
@@ -26,6 +27,8 @@ struct Preview {
     profile: String,
     original: String,
     excerpt: Entity<EditorState>,
+    // Keep the user's choice while an invalid draft prevents preparing a new body.
+    include_scan_details: bool,
     json: Entity<EditorState>,
     error: Option<String>,
     tab: Tab,
@@ -58,6 +61,7 @@ impl Preview {
         Self {
             original,
             excerpt,
+            include_scan_details: request.includes_scan_details(),
             json,
             error: None,
             request: Some(request),
@@ -72,7 +76,7 @@ impl Preview {
         };
         let draft = self.excerpt.read(cx).value();
         self.error = request
-            .set_excerpt(&draft)
+            .set_content(&draft, self.include_scan_details)
             .err()
             .map(|error| error.to_string());
         // Never show a previous, valid body for an invalid draft.
@@ -99,8 +103,14 @@ impl Preview {
             return Some(message);
         }
         let request = self.request.as_ref()?;
+        if self.include_scan_details != request.includes_scan_details() {
+            return Some("Wait for the request preview to update.");
+        }
         if self.excerpt.read(cx).value().as_ref() != request.data().input_excerpt {
             return Some("Apply masking or remove the sensitive text in Masked excerpt.");
+        }
+        if !self.include_scan_details && request.data().input_excerpt.trim().is_empty() {
+            return Some("Enter an excerpt or turn on Include scan details.");
         }
         None
     }
@@ -143,7 +153,7 @@ impl Preview {
                 .pt_2()
             }))
             .when(data.top_findings.is_empty(), |el| {
-                el.child("No matches to send.")
+                el.child("No rule matches.")
             })
     }
 }
@@ -178,7 +188,12 @@ impl Render for Preview {
                 }
             ),
             Tab::Details => format!(
-                "Original scan   ·   {:?} risk   ·   {} / 100   ·   {} included",
+                "{}   ·   {:?} risk   ·   {} / 100   ·   {}",
+                if self.include_scan_details {
+                    "Included in request"
+                } else {
+                    "Local only"
+                },
                 data.risk_band,
                 data.score,
                 match data.top_findings.len() {
@@ -256,7 +271,19 @@ impl Render for Preview {
                                 this.tab = tab;
                                 cx.notify();
                             }))
-                    })),
+                    }))
+                    .child(div().flex_1())
+                    .child(
+                        Switch::new("include-scan-details")
+                            .small()
+                            .label("Include scan details")
+                            .checked(self.include_scan_details)
+                            .tooltip("Share the original risk score, risk level and match details with the provider.")
+                            .on_change(cx.listener(|this, checked: &bool, window, cx| {
+                                this.include_scan_details = *checked;
+                                this.refresh_request(window, cx);
+                            })),
+                    ),
             )
             .child(
                 h_flex()
@@ -338,6 +365,9 @@ impl Inspector {
             let owner = owner.clone();
             let pending = preview.clone();
             let offline = pending.is_none();
+            let details_excluded = pending
+                .as_ref()
+                .is_some_and(|view| !view.read(cx).include_scan_details);
             let issue = preview
                 .as_ref()
                 .and_then(|view| view.read(cx).issue(cx))
@@ -411,6 +441,8 @@ impl Inspector {
                                 .text_color(cx.theme().muted_foreground)
                                 .child(if offline {
                                     "No network request"
+                                } else if details_excluded {
+                                    "Nothing sent yet   ·   Scan details stay local"
                                 } else {
                                     "Nothing sent yet"
                                 })
@@ -558,6 +590,72 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn scan_sharing_updates_the_visible_json_and_resets_for_each_review(cx: &mut TestAppContext) {
+        with_inspector(cx, |view, window, cx| {
+            const SWITCH: &str = "include-scan-details";
+            let body = |window: &Window| {
+                window
+                    .find_by_label("Exact JSON request body")
+                    .value()
+                    .unwrap()
+                    .to_owned()
+            };
+            window.render_frame(cx);
+            let generation = view.read(cx).providers.generation;
+            window.click("ask", cx);
+            assert_eq!(window.find(SWITCH).label(), Some("Include scan details"));
+            assert_eq!(window.find(SWITCH).checked(), Some(true));
+            type_excerpt(window, cx, "Edited 🦀");
+            window.click(SWITCH, cx);
+            window.click("review-json", cx);
+            let excerpt_only = body(window);
+            assert!(excerpt_only.contains("Edited 🦀"));
+            for field in ["risk_band", "score", "top_findings", "CODE_INJECTION"] {
+                assert!(!excerpt_only.contains(field));
+            }
+
+            // A switch made in the JSON tab must immediately replace the visible bytes.
+            window.click(SWITCH, cx);
+            let full = body(window);
+            window.press("space", cx);
+            assert_eq!(body(window), excerpt_only);
+            window.press("space", cx);
+            assert_eq!(body(window), full);
+            assert!(full.contains("Edited 🦀") && full.contains("CODE_INJECTION"));
+            assert!(
+                full.contains("score")
+                    && full.contains("risk_band")
+                    && full.contains("top_findings")
+            );
+            window.click("review-details", cx);
+            window.click(SWITCH, cx);
+            window.click("review-json", cx);
+            assert_eq!(body(window), excerpt_only);
+
+            window.click("review-excerpt", cx);
+            window.click("restore-review", cx);
+            window.click("review-json", cx);
+            assert!(body(window).contains("support ticket"));
+            assert!(!body(window).contains("top_findings"));
+            window.click("review-excerpt", cx);
+            type_excerpt(window, cx, "");
+            window.click("review-json", cx);
+            assert_eq!(window.find("confirm-review").disabled(), Some(true));
+            window.click(SWITCH, cx);
+            assert_ne!(window.find("confirm-review").disabled(), Some(true));
+            assert!(body(window).contains("top_findings"));
+            window.click(SWITCH, cx);
+            window.click("cancel-review", cx);
+            window.click("ask", cx);
+            assert_eq!(window.find(SWITCH).checked(), Some(true));
+            window.click("review-json", cx);
+            assert!(body(window).contains("top_findings"));
+            assert_eq!(view.read(cx).providers.generation, generation);
+            assert!(!view.read(cx).providers.busy);
+        });
+    }
+
+    #[gpui_kit::test]
     fn unsafe_or_oversized_edits_cannot_send_a_stale_request(cx: &mut TestAppContext) {
         with_inspector(cx, |view, window, cx| {
             let editor = view.read(cx).editor.clone();
@@ -570,6 +668,9 @@ mod tests {
             window.click("review-content", cx);
             window.input("X", cx);
             assert_eq!(window.find("confirm-review").disabled(), Some(true));
+            window.click("include-scan-details", cx);
+            assert_eq!(window.find("include-scan-details").checked(), Some(false));
+            assert_eq!(window.find("confirm-review").disabled(), Some(true));
             window.click("confirm-review", cx);
             assert!(window.has_active_dialog(cx));
             window.click("review-json", cx);
@@ -581,10 +682,12 @@ mod tests {
             assert_eq!(window.find("confirm-review").disabled(), Some(true));
             window.click("review-json", cx);
             let masked = window.find_by_label("Exact JSON request body");
+            assert!(!masked.value().unwrap().contains("top_findings"));
             assert!(!masked.value().unwrap().contains("example.org"));
             assert!(masked.value().unwrap().contains("*************"));
             window.click("review-excerpt", cx);
             window.click("mask-review", cx);
+            assert_eq!(window.find("include-scan-details").checked(), Some(false));
             assert_eq!(
                 window.find_by_label("Masked prompt to send").value(),
                 Some("*************")

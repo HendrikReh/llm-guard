@@ -317,9 +317,10 @@ impl Providers {
         format!(
             "{LOCAL}\n\n\
              “Send masked excerpt” opens an editable preview.\n\
-             After you confirm, your provider receives the excerpt\n\
-             (up to {MAX_PROVIDER_EXCERPT_CHARS} characters) and the original scan’s risk score,\n\
-             level, rule IDs, positions and weights for up to {MAX_PROVIDER_FINDINGS} matches.\n\n\
+             After you confirm, the provider receives your excerpt\n\
+             (up to {MAX_PROVIDER_EXCERPT_CHARS} characters). Turn off “Include scan details”\n\
+             to keep the risk score, level, rule IDs, positions and\n\
+             weights for up to {MAX_PROVIDER_FINDINGS} matches on this device.\n\n\
              Short prompts may be sent in full. Masking can miss secrets."
         )
         .into()
@@ -624,6 +625,7 @@ mod tests {
                 "locally",
                 "editable preview",
                 "800 characters",
+                "Include scan details",
                 "risk score",
                 "8 matches",
                 "miss secrets",
@@ -652,6 +654,7 @@ mod tests {
             window.click("ask", cx);
             assert!(window.has_active_dialog(cx));
             assert!(window.try_find("review-json").is_none());
+            assert!(window.try_find("include-scan-details").is_none());
             window.click("confirm-review", cx);
             assert_eq!(
                 view.read(cx).providers.verdict.as_ref().unwrap().label,
