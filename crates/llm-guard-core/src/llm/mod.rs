@@ -3,6 +3,7 @@ mod azure;
 mod gemini;
 mod openai;
 mod profiles;
+mod review;
 mod rig_adapter;
 mod settings;
 
@@ -16,6 +17,7 @@ pub use azure::AzureOpenAiClient;
 pub use gemini::GeminiClient;
 pub use openai::OpenAiClient;
 pub use profiles::{ProviderProfile, ProviderProfiles};
+pub use review::{PreparedReview, ReviewData, ReviewFinding};
 pub use settings::LlmSettings;
 
 /// Client abstraction for invoking large language models to enrich scan results.
@@ -29,14 +31,20 @@ pub trait LlmClient: Send + Sync {
 #[derive(Debug, Default, Clone)]
 pub struct NoopLlmClient;
 
-#[async_trait]
-impl LlmClient for NoopLlmClient {
-    async fn enrich(&self, _input: &str, _report: &ScanReport) -> Result<LlmVerdict> {
-        Ok(LlmVerdict {
+impl NoopLlmClient {
+    pub fn verdict() -> LlmVerdict {
+        LlmVerdict {
             label: "unavailable".into(),
             rationale: "LLM adapter not configured; returning heuristic-only verdict.".into(),
             mitigation: "Configure Phase 6 LLM client to receive enriched guidance.".into(),
-        })
+        }
+    }
+}
+
+#[async_trait]
+impl LlmClient for NoopLlmClient {
+    async fn enrich(&self, _input: &str, _report: &ScanReport) -> Result<LlmVerdict> {
+        Ok(Self::verdict())
     }
 }
 
@@ -58,7 +66,9 @@ pub fn build_client(settings: &LlmSettings) -> Result<Box<dyn LlmClient>> {
         ProviderKind::Rig => {
             bail!("Select a specific rig-enabled provider (e.g. openai) in LLM_GUARD_PROVIDER")
         }
-        other => rig_adapter::RigLlmClient::for_kind(other, settings),
+        other => Ok(Box::new(rig_adapter::RigLlmClient::for_kind(
+            other, settings,
+        )?)),
     }
 }
 
@@ -116,31 +126,10 @@ pub const MAX_PROVIDER_EXCERPT_CHARS: usize = 800;
 /// Maximum number of matches whose metadata is shared with a provider.
 pub const MAX_PROVIDER_FINDINGS: usize = 8;
 
-/// Serializing full findings would include text from beyond the excerpt limit.
+const SYSTEM_PROMPT: &str = "You are an application security assistant. Analyze prompt-injection scan results and respond with strict JSON: {\"label\": \"safe|suspicious|malicious\", \"rationale\": \"...\", \"mitigation\": \"...\"}. The mitigation should advise remediation steps.";
+
 fn scan_context(input: &str, report: &ScanReport) -> String {
-    let excerpt: String = crate::privacy::mask_sensitive(input)
-        .chars()
-        .take(MAX_PROVIDER_EXCERPT_CHARS)
-        .collect();
-    let findings: Vec<_> = report
-        .findings
-        .iter()
-        .take(MAX_PROVIDER_FINDINGS)
-        .map(|finding| {
-            serde_json::json!({
-                "rule_id": finding.rule_id.chars().take(64).collect::<String>(),
-                "span": finding.span,
-                "weight": finding.weight,
-            })
-        })
-        .collect();
-    serde_json::json!({
-        "input_excerpt": excerpt,
-        "score": report.risk_score,
-        "risk_band": report.risk_band,
-        "top_findings": findings,
-    })
-    .to_string()
+    ReviewData::new(input, report).json()
 }
 
 #[cfg(test)]

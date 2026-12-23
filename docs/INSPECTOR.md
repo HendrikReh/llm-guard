@@ -21,9 +21,23 @@ The sun or moon in the toolbar changes the whole app. Inspector follows your OS 
 1. Open **Providers**. Choose a preset under **New profile**, or select a saved name to edit it. Use distinct names for different models on the same server.
 2. Check the provider ID, model and base URL. Use the model ID your server actually lists. For authentication, enter the **name** of a variable available to the app in **API key variable**, or enter a literal key in **API key**. Leave both blank for a server without authentication.
 3. Choose **Validate** to check local settings without making a network request. **Save & use** writes the profile and selects it. **Unset default** keeps the saved profiles. **Reload** discards unsaved form edits and reads changes made in a text editor. **Delete** needs a second click.
-4. Return to **Inspect**. Hover over **Local scanner** or **Send masked excerpt** to see what stays local and what the selected provider receives. Check the model and destination before sending. A model response never changes the rule score. Edits invalidate any pending result.
+4. Return to **Inspect** and scan your prompt. Hover over **Local scanner** or **Send masked excerpt** for a summary of what stays local and what the selected provider receives.
 
 ![Provider editor in light mode](inspector-providers.png)
+
+## Review a request before sending
+
+Choose **Send masked excerpt** to open a local preview. Check the profile, model, full destination URL and retry limit at the top. Opening the preview and switching tabs make no network requests.
+
+| Tab | What to check |
+| --- | --- |
+| **Masked excerpt** | The exact text after masking, its character count and whether it was cut short. Short prompts can appear in full. |
+| **Scan details** | The risk score, risk band and up to eight matches with rule IDs, byte ranges in the original prompt and weights. |
+| **Request JSON** | The complete HTTP request body, including model instructions and provider options. Authentication header values stay hidden. |
+
+Choose **Cancel** or press **Escape** to discard the request. If you see a secret, edit the original prompt and scan again. [Masking can miss secrets](SECURITY.md).
+
+**Confirm & send** sends the exact JSON shown. Retries reuse that body. Inspector rejects a stale preview if the scan or provider changes. The model response leaves the local score unchanged. With **Noop**, choose **Run offline** to keep everything local.
 
 ## Configure the same profiles in YAML
 
@@ -74,4 +88,4 @@ Ollama, oMLX, Hermes and OpenRouter use Chat Completions. Supply a server root, 
 - Prefer `api_key_env`. Only the variable name is stored. The app uses that exact variable and ignores generic CLI overrides. See the [CLI precedence rules](USAGE.md#optional-providers).
 - A literal `api_key` is masked on screen and **stored as plaintext**. Keep the file private and out of Git. The app writes a private temporary file and replaces the target atomically. Saving normalizes YAML and removes comments. A changed configuration must be reloaded before saving.
 - Use only a trusted configuration file and check the destination. A gateway on localhost may call another provider or run agent tools. Keep agent tools disabled when handling untrusted text. The Inspector cannot enforce server policy.
-- Scans run locally and revision history stays in memory. **Send masked excerpt** shares the first 800 characters of the masked prompt or the entire masked prompt if shorter. The provider also receives the risk score and level, plus rule IDs, positions and weights for up to eight matches. [Masking can miss secrets](SECURITY.md).
+- Scans run locally and revision history stays in memory. A confirmed request includes at most the first 800 characters of the masked prompt. The provider can also receive match positions beyond that excerpt. Inspector excludes the text of individual findings.

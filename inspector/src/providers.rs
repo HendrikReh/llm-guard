@@ -1,3 +1,5 @@
+mod preview;
+
 use super::Inspector;
 use anyhow::{Context as _, Result};
 use gpui_kit::{
@@ -14,10 +16,10 @@ use gpui_kit::{
 use llm_guard_core::{
     build_client,
     llm::{
-        ProviderKind, ProviderProfile, ProviderProfiles, MAX_PROVIDER_EXCERPT_CHARS,
-        MAX_PROVIDER_FINDINGS,
+        PreparedReview, ProviderKind, ProviderProfile, ProviderProfiles,
+        MAX_PROVIDER_EXCERPT_CHARS, MAX_PROVIDER_FINDINGS,
     },
-    LlmVerdict, ScanReport,
+    LlmVerdict,
 };
 use std::path::PathBuf;
 
@@ -314,9 +316,9 @@ impl Providers {
         }
         format!(
             "{LOCAL}\n\n\
-             “Send masked excerpt” shares the start of the masked\n\
-             prompt (up to {MAX_PROVIDER_EXCERPT_CHARS} characters) with your provider.\n\
-             It also sends the risk score and level, plus rule IDs,\n\
+             “Send masked excerpt” opens a preview. After you confirm,\n\
+             your provider receives up to {MAX_PROVIDER_EXCERPT_CHARS} characters from the start\n\
+             of the masked prompt, the risk score and level, plus rule IDs,\n\
              positions and weights for up to {MAX_PROVIDER_FINDINGS} matches.\n\n\
              Short prompts may be sent in full. Masking can miss secrets."
         )
@@ -548,7 +550,7 @@ impl Inspector {
                     } else {
                         "Send masked excerpt"
                     })
-                    .on_click(cx.listener(|this, _, _, cx| this.request_verdict(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.preview_review(window, cx))),
             );
         if let Some(verdict) = &state.verdict {
             section = section
@@ -563,21 +565,13 @@ impl Inspector {
         section
     }
 
-    fn request_verdict(&mut self, cx: &mut Context<Self>) {
-        let text = self.editor.read(cx).value();
-        let Some(revision) = self.session.current(&text) else {
-            return;
-        };
-        let Some(profile) = self.providers.active().cloned() else {
-            return;
-        };
-        let report = revision.report.clone();
+    fn request_verdict(&mut self, request: PreparedReview, cx: &mut Context<Self>) {
         self.error = None;
         self.providers.invalidate();
         let generation = self.providers.generation;
         self.providers.busy = true;
         cx.notify();
-        let task = cx.background_spawn(async move { review(profile, &text, &report) });
+        let task = cx.background_spawn(async move { review(request) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -596,25 +590,20 @@ impl Inspector {
     }
 }
 
-fn review(profile: ProviderProfile, text: &str, report: &ScanReport) -> Result<LlmVerdict, String> {
-    let settings = profile.settings().map_err(|e| e.to_string())?;
+fn review(request: PreparedReview) -> Result<LlmVerdict, String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| "Could not start the model client.")?;
-    runtime.block_on(async {
-        let client = build_client(&settings).map_err(|e| e.to_string())?;
-        client
-            .enrich(text, report)
-            .await
-            .map_err(|_| "Model review failed. The local score is unchanged.".to_owned())
-    })
+    runtime
+        .block_on(request.send())
+        .map_err(|_| "Model review failed. The local score is unchanged.".to_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{test::TestWindowExt, TestAppContext, WindowOptions};
+    use gpui_kit::{component::WindowExt, test::TestWindowExt, TestAppContext, WindowOptions};
 
     #[gpui_kit::test]
     fn privacy_descriptions_follow_the_active_provider(cx: &mut TestAppContext) {
@@ -659,6 +648,15 @@ mod tests {
                 window.find("scan-privacy").description(),
                 offline.description()
             );
+            window.click("ask", cx);
+            assert!(window.has_active_dialog(cx));
+            assert!(window.try_find("review-json").is_none());
+            window.click("confirm-review", cx);
+            assert_eq!(
+                view.read(cx).providers.verdict.as_ref().unwrap().label,
+                "unavailable"
+            );
+            assert!(!view.read(cx).providers.busy);
         })
         .unwrap();
     }
@@ -709,18 +707,5 @@ mod tests {
                 .is_empty());
         })
         .unwrap();
-    }
-
-    #[test]
-    fn no_network_verdict_path_uses_selected_config() {
-        let profile = ProviderProfile {
-            name: "offline".into(),
-            provider: Some("noop".into()),
-            ..Default::default()
-        };
-        let mut session = crate::session::Session::new();
-        session.scan("test").unwrap();
-        let verdict = review(profile, "test", &session.revisions[0].report).unwrap();
-        assert_eq!(verdict.label, "unavailable");
     }
 }

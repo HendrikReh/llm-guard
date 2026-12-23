@@ -98,6 +98,8 @@ cargo run --locked --manifest-path inspector/Cargo.toml
 
 Click a finding to select its text, edit the prompt and choose **Compare** after rescanning. The sun and moon switch between light and dark themes. **Providers** manages the same [YAML profiles](llm_providers.example.yaml) as the CLI. Local scans run independently of optional model requests.
 
+Choose **Send masked excerpt** to [preview the destination, masked text, scan details and exact request JSON](docs/INSPECTOR.md#review-a-request-before-sending). Only **Confirm & send** contacts the provider. Press **Escape** to cancel.
+
 ![LLM-Guard Inspector with a highlighted example prompt](site/inspector-dark.png)
 
 ## Optional model verdicts

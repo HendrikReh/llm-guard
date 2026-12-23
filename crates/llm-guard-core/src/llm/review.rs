@@ -1,0 +1,371 @@
+//! A provider request can be inspected without sending it. The only user text it
+//! retains is the masked excerpt. A short prompt can fit in full.
+use super::{
+    gemini, openai, profiles, rig_adapter, GeminiClient, LlmSettings, OpenAiClient, ProviderKind,
+    MAX_PROVIDER_EXCERPT_CHARS, MAX_PROVIDER_FINDINGS,
+};
+use crate::scanner::{LlmVerdict, RiskBand, ScanReport, Span};
+use anyhow::{bail, Context, Result};
+use reqwest::{header::CONTENT_TYPE, Client, Request, RequestBuilder};
+use serde::Serialize;
+use std::time::Duration;
+
+#[derive(Serialize)]
+pub struct ReviewFinding {
+    pub rule_id: String,
+    pub span: Span,
+    pub weight: f32,
+}
+
+#[derive(Serialize)]
+pub struct ReviewData {
+    pub input_excerpt: String,
+    pub score: f32,
+    pub risk_band: RiskBand,
+    pub top_findings: Vec<ReviewFinding>,
+    #[serde(skip)]
+    pub truncated: bool,
+}
+
+impl ReviewData {
+    pub(super) fn new(input: &str, report: &ScanReport) -> Self {
+        // Mask before truncating so a secret crossing the cut is masked in full.
+        let masked = crate::privacy::mask_sensitive(input);
+        let mut chars = masked.chars();
+        let input_excerpt = chars.by_ref().take(MAX_PROVIDER_EXCERPT_CHARS).collect();
+        Self {
+            input_excerpt,
+            truncated: chars.next().is_some(),
+            score: report.risk_score,
+            risk_band: report.risk_band,
+            top_findings: report
+                .findings
+                .iter()
+                .take(MAX_PROVIDER_FINDINGS)
+                .map(|finding| ReviewFinding {
+                    rule_id: finding.rule_id.chars().take(64).collect(),
+                    span: finding.span,
+                    weight: finding.weight,
+                })
+                .collect(),
+        }
+    }
+
+    pub(super) fn json(&self) -> String {
+        serde_json::json!(self).to_string()
+    }
+}
+
+pub(super) enum ResponseFormat {
+    Chat,
+    Gemini,
+    Rig(ProviderKind),
+}
+
+/// A single-use POST. Only the safe display fields are public. In particular,
+/// do not derive Debug or expose request headers containing credentials.
+pub struct PreparedReview {
+    data: ReviewData,
+    model: String,
+    body: String,
+    http: Client,
+    request: Request,
+    format: ResponseFormat,
+    max_retries: u32,
+}
+
+impl PreparedReview {
+    /// Build locally. Noop has no outbound request.
+    pub fn prepare(
+        settings: &LlmSettings,
+        input: &str,
+        report: &ScanReport,
+    ) -> Result<Option<Self>> {
+        let kind = settings.provider_kind()?;
+        if let Some(endpoint) = &settings.endpoint {
+            profiles::validate_endpoint(endpoint)?;
+        }
+        if kind == ProviderKind::Noop {
+            return Ok(None);
+        }
+        let data = ReviewData::new(input, report);
+        let request = match kind {
+            ProviderKind::OpenRouter
+            | ProviderKind::Ollama
+            | ProviderKind::Omlx
+            | ProviderKind::Hermes => OpenAiClient::new(settings)?.prepare(data)?,
+            ProviderKind::Gemini => GeminiClient::new(settings)?.prepare(data)?,
+            _ => rig_adapter::prepare(kind, settings, data)?,
+        };
+        Ok(Some(request))
+    }
+
+    pub(super) fn new(
+        data: ReviewData,
+        model: String,
+        format: ResponseFormat,
+        http: Client,
+        request: RequestBuilder,
+        payload: &impl Serialize,
+        max_retries: u32,
+    ) -> Result<Self> {
+        let body = serde_json::to_string_pretty(payload)?;
+        let request = request.header(CONTENT_TYPE, "application/json").build()?;
+        Ok(Self {
+            data,
+            model,
+            body,
+            http,
+            request,
+            format,
+            max_retries,
+        })
+    }
+
+    pub fn data(&self) -> &ReviewData {
+        &self.data
+    }
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+    pub fn url(&self) -> &str {
+        self.request.url().as_str()
+    }
+    pub fn body(&self) -> &str {
+        &self.body
+    }
+    pub fn max_retries(&self) -> u32 {
+        self.max_retries
+    }
+
+    /// Show which headers are added without copying credentials into the UI.
+    pub fn header_summary(&self) -> String {
+        self.request
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                let display = match name.as_str() {
+                    "content-type" | "anthropic-version" => value.to_str().unwrap_or("(binary)"),
+                    _ => "[hidden]",
+                };
+                format!("{name}: {display}")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Use the same URL, headers and serialized bytes for every attempt.
+    pub async fn send(mut self) -> Result<LlmVerdict> {
+        *self.request.body_mut() = Some(self.body.into());
+        let mut backoff = Duration::from_millis(200);
+        let mut remaining = self.max_retries;
+        let response = loop {
+            let attempt = self.request.try_clone().context("could not copy request")?;
+            match self.http.execute(attempt).await {
+                Ok(response) if response.status().is_success() => break response,
+                Ok(response) => {
+                    let status = response.status();
+                    let retryable = matches!(self.format, ResponseFormat::Gemini)
+                        || status.is_server_error()
+                        || status.as_u16() == 429;
+                    if remaining == 0 || !retryable {
+                        let api = match self.format {
+                            ResponseFormat::Chat => "Chat completions",
+                            ResponseFormat::Gemini => "Gemini",
+                            ResponseFormat::Rig(_) => "Model",
+                        };
+                        bail!("{api} API error ({status})");
+                    }
+                }
+                Err(error) if remaining == 0 => {
+                    return Err(error).context("provider request failed")
+                }
+                Err(_) => {}
+            }
+            remaining -= 1;
+            tokio::time::sleep(backoff).await;
+            backoff = (backoff * 2).min(Duration::from_secs(5));
+        };
+
+        match self.format {
+            ResponseFormat::Chat => openai::decode(response).await,
+            ResponseFormat::Gemini => gemini::decode(response).await,
+            ResponseFormat::Rig(kind) => rig_adapter::decode(response, kind, &self.model).await,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scanner::{Finding, ScoreBreakdown};
+    use httpmock::prelude::*;
+    use serde_json::json;
+
+    fn settings(provider: &str, endpoint: String) -> LlmSettings {
+        LlmSettings {
+            provider: provider.into(),
+            api_key: "test-hidden-credential".into(),
+            endpoint: Some(endpoint),
+            model: Some("review-model".into()),
+            deployment: Some("review-deployment".into()),
+            project: None,
+            workspace: None,
+            api_version: None,
+            timeout_secs: Some(5),
+            max_retries: 0,
+        }
+    }
+
+    fn report() -> ScanReport {
+        let finding = Finding {
+            rule_id: "CODE_TEST".into(),
+            span: (10, 25),
+            weight: 20.0,
+            excerpt: "private local context".into(),
+        };
+        ScanReport::new(
+            40.0,
+            vec![finding; 10],
+            900,
+            None,
+            ScoreBreakdown::default(),
+        )
+    }
+
+    #[test]
+    fn offline_profile_has_no_outbound_data() {
+        let profile = settings("noop", "http://localhost".into());
+        assert!(PreparedReview::prepare(&profile, "private", &report())
+            .unwrap()
+            .is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires loopback networking"]
+    async fn review_stays_at_the_approved_destination_and_reuses_the_body() {
+        let server = MockServer::start();
+        let mut config = settings("ollama", server.base_url());
+        config.max_retries = 1;
+        let prepare = || {
+            PreparedReview::prepare(&config, "local test", &report())
+                .unwrap()
+                .unwrap()
+        };
+        let review = prepare();
+        assert_eq!(review.max_retries(), 1);
+        let mut failure = server.mock(|when, then| {
+            when.method(POST)
+                .path("/v1/chat/completions")
+                .body(review.body());
+            then.status(503);
+        });
+        assert!(review.send().await.is_err());
+        failure.assert_hits(2);
+        failure.delete();
+
+        let destination = server.mock(|when, then| {
+            when.path("/other");
+            then.status(200);
+        });
+        let redirect = server.mock(|when, then| {
+            when.method(POST).path("/v1/chat/completions");
+            then.status(307).header("Location", "/other");
+        });
+        assert!(prepare().send().await.is_err());
+        redirect.assert_hits(1);
+        destination.assert_hits(0);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires loopback networking"]
+    async fn confirmed_body_matches_preview_for_each_provider() {
+        for (provider, path, auth) in [
+            ("openrouter", "/v1/chat/completions", "authorization"),
+            ("ollama", "/v1/chat/completions", "authorization"),
+            ("omlx", "/v1/chat/completions", "authorization"),
+            ("hermes", "/v1/chat/completions", "authorization"),
+            ("openai", "/responses", "authorization"),
+            ("anthropic", "/v1/messages", "x-api-key"),
+            (
+                "gemini",
+                "/v1beta/models/review-model:generateContent",
+                "x-goog-api-key",
+            ),
+            (
+                "azure",
+                "/openai/deployments/review-deployment/chat/completions",
+                "api-key",
+            ),
+        ] {
+            let server = MockServer::start();
+            let config = settings(provider, server.base_url());
+            let prompt = format!("🦀\nuser@example.org \"quoted\" {}outside", "a".repeat(900));
+            let review = PreparedReview::prepare(&config, &prompt, &report())
+                .unwrap()
+                .unwrap();
+            let data = review.data();
+            assert!(data.truncated);
+            assert_eq!(data.input_excerpt.chars().count(), 800);
+            assert_eq!(data.top_findings.len(), 8);
+            for private in [
+                "outside",
+                "user@example.org",
+                "private local context",
+                &config.api_key,
+            ] {
+                assert!(!review.body().contains(private));
+                assert!(!review.header_summary().contains(private));
+            }
+            assert!(review.header_summary().contains("[hidden]"));
+            let body: serde_json::Value = serde_json::from_str(review.body()).unwrap();
+            assert!(review.body().contains("application security assistant"));
+            let scan = data.json();
+            assert!(body
+                .to_string()
+                .contains(serde_json::to_string(&scan).unwrap().trim_matches('"')));
+            assert!(!scan.contains("truncated"));
+            assert!(review
+                .url()
+                .starts_with(&format!("{}{path}", server.base_url())));
+            let answer = r#"{"label":"safe","rationale":"test","mitigation":"none"}"#;
+            let response = match provider {
+                "openai" => {
+                    json!({"id":"1","object":"response","created_at":1,"model":"review-model",
+                    "status":"completed","tools":[],"output":[{"type":"message","id":"msg","role":"assistant",
+                    "status":"completed","content":[{"type":"output_text","text":answer,"annotations":[]}]}]})
+                }
+                "anthropic" => {
+                    json!({"id":"1","role":"assistant","model":"review-model","content":[{"type":"text","text":answer}],
+                    "usage":{"input_tokens":10,"output_tokens":5}})
+                }
+                "gemini" => json!({"candidates":[{"content":{"parts":[{"text":answer}]}}]}),
+                _ => json!({"id":"1","model":"review-model","created":1,"object":"chat.completion",
+                    "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":answer}}]}),
+            };
+            let mock = server.mock(|when, then| {
+                let key = if auth == "authorization" {
+                    format!("Bearer {}", config.api_key)
+                } else {
+                    config.api_key.clone()
+                };
+                let when = when
+                    .method(POST)
+                    .path(path)
+                    .body(review.body())
+                    .header(auth, key);
+                if provider == "azure" {
+                    when.query_param("api-version", "2024-10-21");
+                }
+                then.status(200).json_body(response);
+            });
+            mock.assert_hits(0);
+            let result = review
+                .send()
+                .await
+                .unwrap_or_else(|e| panic!("{provider} {e:?}"));
+            assert_eq!(result.label, "safe");
+            mock.assert_hits(1);
+        }
+    }
+}

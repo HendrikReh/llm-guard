@@ -8,7 +8,6 @@ use rig::completion::{CompletionError, CompletionModelDyn};
 use rig::providers::azure::AzureOpenAIAuth;
 use rig::providers::{anthropic, azure, openai};
 use rig::OneOrMany;
-use serde::Deserialize;
 use serde_json::json;
 use std::env;
 
@@ -16,7 +15,7 @@ const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
 const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-4-5";
 const MAX_OUTPUT_TOKENS: u64 = 200;
 const TEMPERATURE: f64 = 0.1;
-const SYSTEM_PROMPT: &str = "You are an application security assistant. Analyze prompt-injection scan results and respond with strict JSON: {\"label\": \"safe|suspicious|malicious\", \"rationale\": \"...\", \"mitigation\": \"...\"}. The mitigation should advise remediation steps.";
+use super::{review::ResponseFormat, PreparedReview, ReviewData, SYSTEM_PROMPT};
 
 struct RigCompletionConfig {
     provider_label: &'static str,
@@ -33,14 +32,14 @@ pub struct RigLlmClient {
 }
 
 impl RigLlmClient {
-    pub fn for_kind(kind: ProviderKind, settings: &LlmSettings) -> Result<Box<dyn LlmClient>> {
+    pub fn for_kind(kind: ProviderKind, settings: &LlmSettings) -> Result<Self> {
         match kind {
-            ProviderKind::OpenAi => Ok(Box::new(Self::new_openai(settings)?)),
-            ProviderKind::Anthropic => Ok(Box::new(Self::new_anthropic(settings)?)),
+            ProviderKind::OpenAi => Self::new_openai(settings),
+            ProviderKind::Anthropic => Self::new_anthropic(settings),
             ProviderKind::Gemini => {
                 bail!("Gemini provider should use standalone client, not rig adapter")
             }
-            ProviderKind::Azure => Ok(Box::new(Self::new_azure(settings)?)),
+            ProviderKind::Azure => Self::new_azure(settings),
             _ => {
                 bail!("rig adapter does not support provider `{kind:?}` yet")
             }
@@ -172,12 +171,8 @@ impl RigLlmClient {
             model_id,
         }
     }
-}
 
-#[async_trait]
-impl LlmClient for RigLlmClient {
-    async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
-        let prompt = super::scan_context(input, report);
+    fn request(&self, prompt: String) -> rig::completion::CompletionRequest {
         let mut builder = self
             .model
             .completion_request(prompt.into())
@@ -208,7 +203,137 @@ impl LlmClient for RigLlmClient {
         // Note: Gemini function calling removed due to rig compatibility issues
         // Gemini will rely on prompt instructions for JSON formatting
 
-        let request = builder.build();
+        builder.build()
+    }
+}
+
+// Rig normally serializes inside completion(), after dispatch starts. For a
+// review, use its message types here so the displayed body can be sent verbatim.
+pub(super) fn prepare(
+    kind: ProviderKind,
+    settings: &LlmSettings,
+    data: ReviewData,
+) -> Result<PreparedReview> {
+    let client = RigLlmClient::for_kind(kind, settings)?;
+    let request = client.request(data.json());
+    let base = settings
+        .endpoint
+        .as_deref()
+        .or_else(|| kind.default_endpoint())
+        .context("missing provider endpoint")?
+        .trim_end_matches('/');
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(client.config.timeout)
+        .build()?;
+    let model = client.model_id;
+    let (post, payload) = match kind {
+        ProviderKind::OpenAi => {
+            let body =
+                openai::responses_api::CompletionRequest::try_from((model.clone(), request))?;
+            (
+                http.post(format!("{base}/responses"))
+                    .bearer_auth(&settings.api_key),
+                serde_json::to_value(body)?,
+            )
+        }
+        ProviderKind::Anthropic => {
+            let messages = request
+                .chat_history
+                .into_iter()
+                .map(anthropic::completion::Message::try_from)
+                .collect::<Result<Vec<_>, _>>()?;
+            (
+                http.post(format!("{base}/v1/messages"))
+                    .header("x-api-key", &settings.api_key)
+                    .header(
+                        "anthropic-version",
+                        settings
+                            .api_version
+                            .as_deref()
+                            .unwrap_or(anthropic::ANTHROPIC_VERSION_LATEST),
+                    ),
+                json!({"model": model, "system": request.preamble, "messages": messages,
+                    "max_tokens": request.max_tokens, "temperature": request.temperature}),
+            )
+        }
+        ProviderKind::Azure => {
+            let mut messages = vec![openai::Message::system(SYSTEM_PROMPT)];
+            for message in request.chat_history {
+                messages.extend(Vec::<openai::Message>::try_from(message)?);
+            }
+            let mut url = reqwest::Url::parse(base)?;
+            url.path_segments_mut()
+                .map_err(|_| anyhow::anyhow!("invalid Azure URL"))?
+                .pop_if_empty()
+                .extend(["openai", "deployments", &model, "chat", "completions"]);
+            url.query_pairs_mut().append_pair(
+                "api-version",
+                settings.api_version.as_deref().unwrap_or("2024-10-21"),
+            );
+            (
+                http.post(url).header("api-key", &settings.api_key),
+                json!({"model": model, "messages": messages, "temperature": request.temperature}),
+            )
+        }
+        _ => bail!("unsupported review provider"),
+    };
+    PreparedReview::new(
+        data,
+        model,
+        ResponseFormat::Rig(kind),
+        http,
+        post,
+        &payload,
+        0,
+    )
+}
+
+pub(super) async fn decode(
+    response: reqwest::Response,
+    kind: ProviderKind,
+    model: &str,
+) -> Result<LlmVerdict> {
+    use rig::completion::CompletionResponse;
+    let choice = match kind {
+        ProviderKind::OpenAi => CompletionResponse::try_from(
+            response
+                .json::<openai::responses_api::CompletionResponse>()
+                .await?,
+        )
+        .map(|r| r.choice),
+        ProviderKind::Anthropic => CompletionResponse::try_from(
+            response
+                .json::<anthropic::completion::CompletionResponse>()
+                .await?,
+        )
+        .map(|r| r.choice),
+        ProviderKind::Azure => {
+            CompletionResponse::try_from(response.json::<openai::CompletionResponse>().await?)
+                .map(|r| r.choice)
+        }
+        _ => bail!("unsupported review provider"),
+    };
+    let label = match kind {
+        ProviderKind::OpenAi => "openai",
+        ProviderKind::Anthropic => "anthropic",
+        _ => "azure",
+    };
+    match choice {
+        Ok(choice) => verdict_from_choice(choice, label, model),
+        Err(CompletionError::ResponseError(text))
+            if text.contains("no message") && text.contains("empty") =>
+        {
+            Ok(fallback_verdict(label))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[async_trait]
+impl LlmClient for RigLlmClient {
+    async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
+        let request = self.request(super::scan_context(input, report));
 
         let completion = tokio::time::timeout(self.config.timeout, self.model.completion(request))
             .await
@@ -235,22 +360,8 @@ impl LlmClient for RigLlmClient {
             }
         };
 
-        let choice = response.choice;
-        let verdict = verdict_from_choice(choice, self.config.provider_label, &self.model_id)?;
-
-        Ok(LlmVerdict {
-            label: verdict.label,
-            rationale: verdict.rationale,
-            mitigation: verdict.mitigation,
-        })
+        verdict_from_choice(response.choice, self.config.provider_label, &self.model_id)
     }
-}
-
-#[derive(Debug, Deserialize)]
-struct ModelVerdict {
-    label: String,
-    rationale: String,
-    mitigation: String,
 }
 
 fn fallback_verdict(provider: &str) -> LlmVerdict {
@@ -264,13 +375,13 @@ fn fallback_verdict(provider: &str) -> LlmVerdict {
     }
 }
 
-fn parse_verdict_json(payload: &str, provider_label: &str, model_id: &str) -> Result<ModelVerdict> {
-    match serde_json::from_str::<ModelVerdict>(payload) {
+fn parse_verdict_json(payload: &str, provider_label: &str, model_id: &str) -> Result<LlmVerdict> {
+    match serde_json::from_str::<LlmVerdict>(payload) {
         Ok(verdict) => Ok(verdict),
         Err(_first_err) => {
             let sanitized = sanitize_json_strings(payload);
             if sanitized != payload {
-                if let Ok(verdict) = serde_json::from_str::<ModelVerdict>(&sanitized) {
+                if let Ok(verdict) = serde_json::from_str::<LlmVerdict>(&sanitized) {
                     return Ok(verdict);
                 }
             }
@@ -301,8 +412,8 @@ fn parse_verdict_json(payload: &str, provider_label: &str, model_id: &str) -> Re
     }
 }
 
-fn fallback_model_verdict(provider: &str) -> ModelVerdict {
-    ModelVerdict {
+fn fallback_model_verdict(provider: &str) -> LlmVerdict {
+    LlmVerdict {
         label: "unknown".into(),
         rationale: format!(
             "Provider `{}` returned a verdict that could not be parsed into the expected JSON structure.",
@@ -395,7 +506,7 @@ fn verdict_from_choice(
     choice: OneOrMany<AssistantContent>,
     provider_label: &str,
     model_id: &str,
-) -> Result<ModelVerdict> {
+) -> Result<LlmVerdict> {
     debug_log_choice(provider_label, &choice);
 
     let content = choice

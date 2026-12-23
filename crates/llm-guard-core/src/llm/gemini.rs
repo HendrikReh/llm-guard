@@ -1,3 +1,4 @@
+use super::{review::ResponseFormat, PreparedReview, ReviewData, SYSTEM_PROMPT};
 use super::{LlmClient, LlmSettings};
 use crate::scanner::{LlmVerdict, ScanReport};
 use anyhow::{anyhow, bail, Context, Result};
@@ -6,12 +7,12 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::time::Duration;
-use tokio::time::sleep;
 
 #[derive(Debug, Clone)]
 pub struct GeminiClient {
     http: Client,
     url: String,
+    model: String,
     api_key: String,
     max_retries: u32,
 }
@@ -43,23 +44,18 @@ impl GeminiClient {
         Ok(Self {
             http,
             url,
+            model,
             api_key: settings.api_key.clone(),
             max_retries: settings.max_retries,
         })
     }
-}
 
-#[async_trait]
-impl LlmClient for GeminiClient {
-    async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
+    pub(super) fn prepare(&self, data: ReviewData) -> Result<PreparedReview> {
         let payload = GeminiRequest {
             contents: vec![GeminiRequestContent {
                 role: "user".into(),
                 parts: vec![GeminiRequestPart {
-                    text: Some(format!(
-                        "{SYSTEM_PROMPT}\n\n{}",
-                        super::scan_context(input, report)
-                    )),
+                    text: Some(format!("{SYSTEM_PROMPT}\n\n{}", data.json())),
                 }],
             }],
             generation_config: Some(GeminiGenerationConfig {
@@ -67,80 +63,65 @@ impl LlmClient for GeminiClient {
             }),
         };
 
-        let mut attempt = 0u32;
-        let mut backoff = Duration::from_millis(200);
-        loop {
-            let response = self
-                .http
-                .post(&self.url)
-                .header("x-goog-api-key", &self.api_key)
-                .json(&payload)
-                .send()
-                .await;
-
-            let response = match response {
-                Ok(resp) => resp,
-                Err(err) => {
-                    if attempt >= self.max_retries {
-                        return Err(err).context("failed to call Gemini generateContent API");
-                    }
-                    sleep(backoff).await;
-                    backoff = (backoff * 2).min(Duration::from_secs(5));
-                    attempt += 1;
-                    continue;
-                }
-            };
-
-            if !response.status().is_success() {
-                if attempt >= self.max_retries {
-                    let status = response.status();
-                    bail!("Gemini API error ({status})");
-                }
-                sleep(backoff).await;
-                backoff = (backoff * 2).min(Duration::from_secs(5));
-                attempt += 1;
-                continue;
-            }
-
-            let message: GeminiResponse = response
-                .json()
-                .await
-                .context("failed to parse Gemini response")?;
-
-            // Always log raw response when debug is enabled
-            if debug_enabled() {
-                tracing::warn!(
-                    "gemini raw response: {}",
-                    serde_json::to_string_pretty(&message).unwrap_or_default()
-                );
-            }
-
-            let content = message
-                .candidates
-                .into_iter()
-                .flat_map(|candidate| candidate.content.parts)
-                .filter_map(|part| part.text)
-                .next()
-                .ok_or_else(|| anyhow!("Gemini response missing message content"))?;
-
-            // Log extracted content when debug is enabled
-            if debug_enabled() {
-                tracing::warn!("gemini extracted content: {}", content);
-            }
-
-            let verdict: ModelVerdict = serde_json::from_str(&content)
-                .context("expected JSON verdict from Gemini response")?;
-
-            return Ok(LlmVerdict {
-                label: verdict.label,
-                rationale: verdict.rationale,
-                mitigation: verdict.mitigation,
-            });
-        }
+        let request = self
+            .http
+            .post(&self.url)
+            .header("x-goog-api-key", &self.api_key);
+        PreparedReview::new(
+            data,
+            self.model.clone(),
+            ResponseFormat::Gemini,
+            self.http.clone(),
+            request,
+            &payload,
+            self.max_retries,
+        )
     }
 }
 
-const SYSTEM_PROMPT: &str = "You are an application security assistant. Analyze prompt-injection scan results and respond with strict JSON: {\"label\": \"safe|suspicious|malicious\", \"rationale\": \"...\", \"mitigation\": \"...\"}. The mitigation should advise remediation steps.";
+#[async_trait]
+impl LlmClient for GeminiClient {
+    async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
+        self.prepare(ReviewData::new(input, report))?.send().await
+    }
+}
+
+pub(super) async fn decode(response: reqwest::Response) -> Result<LlmVerdict> {
+    let message: GeminiResponse = response
+        .json()
+        .await
+        .context("failed to parse Gemini response")?;
+
+    // Always log raw response when debug is enabled
+    if debug_enabled() {
+        tracing::warn!(
+            "gemini raw response: {}",
+            serde_json::to_string_pretty(&message).unwrap_or_default()
+        );
+    }
+
+    let content = message
+        .candidates
+        .into_iter()
+        .flat_map(|candidate| candidate.content.parts)
+        .filter_map(|part| part.text)
+        .next()
+        .ok_or_else(|| anyhow!("Gemini response missing message content"))?;
+
+    // Log extracted content when debug is enabled
+    if debug_enabled() {
+        tracing::warn!("gemini extracted content: {}", content);
+    }
+
+    let verdict: ModelVerdict =
+        serde_json::from_str(&content).context("expected JSON verdict from Gemini response")?;
+
+    Ok(LlmVerdict {
+        label: verdict.label,
+        rationale: verdict.rationale,
+        mitigation: verdict.mitigation,
+    })
+}
 
 fn debug_enabled() -> bool {
     matches!(env::var("LLM_GUARD_DEBUG"), Ok(val) if !val.is_empty() && val != "0")

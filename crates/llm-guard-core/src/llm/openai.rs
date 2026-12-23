@@ -1,3 +1,4 @@
+use super::{review::ResponseFormat, PreparedReview, ReviewData, SYSTEM_PROMPT};
 use super::{LlmClient, LlmSettings, ProviderKind};
 use crate::scanner::{LlmVerdict, ScanReport};
 use anyhow::{anyhow, bail, Context, Result};
@@ -5,7 +6,6 @@ use async_trait::async_trait;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
-use tokio::time::sleep;
 
 #[derive(Clone)]
 pub struct OpenAiClient {
@@ -64,11 +64,8 @@ impl OpenAiClient {
             max_retries: settings.max_retries,
         })
     }
-}
 
-#[async_trait]
-impl LlmClient for OpenAiClient {
-    async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
+    pub(super) fn prepare(&self, data: ReviewData) -> Result<PreparedReview> {
         let payload = ChatCompletionRequest {
             model: self.model.clone(),
             messages: vec![
@@ -78,72 +75,57 @@ impl LlmClient for OpenAiClient {
                 },
                 ChatMessage {
                     role: "user",
-                    content: super::scan_context(input, report),
+                    content: data.json(),
                 },
             ],
             temperature: 0.1,
             max_tokens: 200,
         };
 
-        let mut attempt = 0u32;
-        let mut backoff = Duration::from_millis(200);
-        loop {
-            let mut request = self.http.post(&self.url).json(&payload);
-            if !self.api_key.is_empty() {
-                request = request.bearer_auth(&self.api_key);
-            }
-            let response = request.send().await;
-
-            let response = match response {
-                Ok(resp) => resp,
-                Err(err) => {
-                    if attempt >= self.max_retries {
-                        return Err(err).context("failed to call OpenAI chat completions API");
-                    }
-                    sleep(backoff).await;
-                    backoff = (backoff * 2).min(Duration::from_secs(5));
-                    attempt += 1;
-                    continue;
-                }
-            };
-
-            if !response.status().is_success() {
-                let retryable =
-                    response.status().is_server_error() || response.status().as_u16() == 429;
-                if !retryable || attempt >= self.max_retries {
-                    let status = response.status();
-                    bail!("Chat completions API error ({status})");
-                }
-                sleep(backoff).await;
-                backoff = (backoff * 2).min(Duration::from_secs(5));
-                attempt += 1;
-                continue;
-            }
-
-            let chat: ChatCompletionResponse = response
-                .json()
-                .await
-                .context("failed to parse OpenAI response")?;
-            let content = chat
-                .choices
-                .into_iter()
-                .find_map(|choice| choice.message.content)
-                .ok_or_else(|| anyhow!("OpenAI response missing message content"))?;
-
-            let verdict: ModelVerdict =
-                serde_json::from_str(&super::rig_adapter::extract_json_payload(&content))
-                    .context("expected JSON verdict from OpenAI response")?;
-
-            return Ok(LlmVerdict {
-                label: verdict.label,
-                rationale: verdict.rationale,
-                mitigation: verdict.mitigation,
-            });
+        let mut request = self.http.post(&self.url);
+        if !self.api_key.is_empty() {
+            request = request.bearer_auth(&self.api_key);
         }
+        PreparedReview::new(
+            data,
+            self.model.clone(),
+            ResponseFormat::Chat,
+            self.http.clone(),
+            request,
+            &payload,
+            self.max_retries,
+        )
     }
 }
 
-const SYSTEM_PROMPT: &str = "You are an application security assistant. Analyze prompt-injection scan results and respond with strict JSON: {\"label\": \"safe|suspicious|malicious\", \"rationale\": \"...\", \"mitigation\": \"...\"}. The mitigation should advise remediation steps.";
+#[async_trait]
+impl LlmClient for OpenAiClient {
+    async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
+        self.prepare(ReviewData::new(input, report))?.send().await
+    }
+}
+
+pub(super) async fn decode(response: reqwest::Response) -> Result<LlmVerdict> {
+    let chat: ChatCompletionResponse = response
+        .json()
+        .await
+        .context("failed to parse OpenAI response")?;
+    let content = chat
+        .choices
+        .into_iter()
+        .find_map(|choice| choice.message.content)
+        .ok_or_else(|| anyhow!("OpenAI response missing message content"))?;
+
+    let verdict: ModelVerdict =
+        serde_json::from_str(&super::rig_adapter::extract_json_payload(&content))
+            .context("expected JSON verdict from OpenAI response")?;
+
+    Ok(LlmVerdict {
+        label: verdict.label,
+        rationale: verdict.rationale,
+        mitigation: verdict.mitigation,
+    })
+}
 
 #[derive(Serialize)]
 struct ChatCompletionRequest {

@@ -61,7 +61,7 @@ impl LlmClient for AzureOpenAiClient {
             messages: vec![
                 ChatMessage {
                     role: "system".into(),
-                    content: SYSTEM_PROMPT.into(),
+                    content: super::SYSTEM_PROMPT.into(),
                 },
                 ChatMessage {
                     role: "user".into(),
@@ -129,8 +129,6 @@ impl LlmClient for AzureOpenAiClient {
         }
     }
 }
-
-const SYSTEM_PROMPT: &str = "You are an application security assistant. Analyze prompt-injection scan results and respond with strict JSON: {\"label\": \"safe|suspicious|malicious\", \"rationale\": \"...\", \"mitigation\": \"...\"}. The mitigation should advise remediation steps.";
 
 #[derive(Serialize)]
 struct ChatCompletionRequest {
