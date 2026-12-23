@@ -4317,7 +4317,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
 name = "llm-guard-core"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -4338,7 +4338,7 @@ dependencies = [
 
 [[package]]
 name = "llm-guard-inspector"
-version = "0.1.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "clap",

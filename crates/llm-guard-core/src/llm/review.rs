@@ -2,7 +2,6 @@
 //! retains is the masked excerpt. A short prompt can fit in full.
 use super::{
     gemini, openai, profiles, rig_adapter, GeminiClient, LlmSettings, OpenAiClient, ProviderKind,
-    MAX_PROVIDER_FINDINGS,
 };
 use crate::scanner::{LlmVerdict, RiskBand, ScanReport, Span};
 use anyhow::{bail, ensure, Context, Result};
@@ -27,10 +26,11 @@ pub struct ReviewData {
     pub truncated: bool,
 }
 
-/// Keep both disclosure settings together across adapters and preview edits.
+/// Keep the profile's disclosure settings together across adapters and preview edits.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ReviewOptions {
     max_excerpt_chars: usize,
+    max_findings: usize,
     include_scan_details: bool,
 }
 
@@ -38,6 +38,7 @@ impl LlmSettings {
     pub(super) fn review_options(&self) -> ReviewOptions {
         ReviewOptions {
             max_excerpt_chars: self.max_excerpt_chars,
+            max_findings: self.max_findings,
             include_scan_details: self.include_scan_details,
         }
     }
@@ -61,7 +62,7 @@ impl ReviewOptions {
             top_findings: report
                 .findings
                 .iter()
-                .take(MAX_PROVIDER_FINDINGS)
+                .take(self.max_findings)
                 .map(|finding| ReviewFinding {
                     rule_id: finding.rule_id.chars().take(64).collect(),
                     span: finding.span,
@@ -210,6 +211,10 @@ impl PreparedReview {
         self.options.max_excerpt_chars
     }
 
+    pub fn max_findings(&self) -> usize {
+        self.options.max_findings
+    }
+
     /// Local review data, including any details excluded from `body()`.
     pub fn data(&self) -> &ReviewData {
         &self.data
@@ -287,7 +292,7 @@ impl PreparedReview {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::llm::MAX_PROVIDER_EXCERPT_CHARS;
+    use crate::llm::{MAX_PROVIDER_EXCERPT_CHARS, MAX_PROVIDER_FINDINGS};
     use crate::scanner::{Finding, ScoreBreakdown};
     use httpmock::prelude::*;
     use serde_json::json;
@@ -306,6 +311,7 @@ mod tests {
             max_retries: 0,
             include_scan_details: true,
             max_excerpt_chars: MAX_PROVIDER_EXCERPT_CHARS,
+            max_findings: MAX_PROVIDER_FINDINGS,
         }
     }
 
@@ -409,6 +415,42 @@ mod tests {
         assert_eq!(review.body(), previous);
         review.set_content("original", true).unwrap();
         assert_eq!(review.body(), full);
+    }
+
+    #[test]
+    fn finding_limit_keeps_report_order_and_survives_edits_and_toggles() {
+        let mut scan = report();
+        for (i, finding) in scan.findings.iter_mut().enumerate() {
+            finding.rule_id = format!("RULE_{i}");
+        }
+        let mut config = settings("ollama", "http://localhost".into());
+        for limit in [0, 1, 2, 9, 15] {
+            config.max_findings = limit;
+            let mut review = PreparedReview::prepare(&config, "initial", &scan)
+                .unwrap()
+                .unwrap();
+            let count = limit.min(10);
+            assert_eq!(review.max_findings(), limit);
+            assert_eq!(review.data().top_findings.len(), count);
+            review.set_content("edited", false).unwrap();
+            assert!(!review.body().contains("top_findings"));
+            review.set_content("edited", true).unwrap();
+            let body: serde_json::Value = serde_json::from_str(review.body()).unwrap();
+            let input: serde_json::Value =
+                serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+            assert_eq!(input["input_excerpt"], "edited");
+            assert_eq!(input["score"], scan.risk_score);
+            assert_eq!(input["risk_band"], json!(scan.risk_band));
+            let findings = input["top_findings"].as_array().unwrap();
+            assert_eq!(findings.len(), count);
+            for (i, finding) in findings.iter().enumerate() {
+                assert_eq!(finding["rule_id"], scan.findings[i].rule_id);
+                assert!(finding.get("excerpt").is_none());
+            }
+            assert!(input.get("max_findings").is_none());
+            assert!(input.get("total_findings").is_none());
+        }
+        assert_eq!(scan.findings.len(), 10);
     }
 
     #[test]
@@ -569,6 +611,7 @@ mod tests {
                     "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":answer}}]}),
             };
             private.max_excerpt_chars = 15;
+            private.max_findings = 2;
             let limited = PreparedReview::prepare(&private, "preview excerptOUTSIDE", &report())
                 .unwrap()
                 .unwrap();
@@ -579,7 +622,13 @@ mod tests {
             );
             assert!(!limited.body().contains("OUTSIDE"));
             assert!(!limited.body().contains("top_findings"));
-            for review in [expected, review, limited] {
+            let mut capped = config.clone();
+            capped.max_findings = 2;
+            let capped_review = PreparedReview::prepare(&capped, "short list", &report())
+                .unwrap()
+                .unwrap();
+            assert_eq!(capped_review.body().matches("CODE_TEST").count(), 2);
+            for review in [expected, review, limited, capped_review] {
                 let mock = server.mock(|when, then| {
                     let key = if auth == "authorization" {
                         format!("Bearer {}", config.api_key)
@@ -604,7 +653,23 @@ mod tests {
                 assert_eq!(result.label, "safe");
                 mock.assert_hits(1);
             }
-            // CLI clients (including Rig) must honor both disclosure settings.
+            // CLI clients (including Rig) must honor the same finding limit.
+            let summary = server.mock(|when, then| {
+                when.method(POST)
+                    .body_contains("CLI summary")
+                    .matches(|request| {
+                        let body =
+                            String::from_utf8_lossy(request.body.as_deref().unwrap_or_default());
+                        body.matches("CODE_TEST").count() == 2 && body.contains("risk_band")
+                    });
+                then.status(200).json_body(response.clone());
+            });
+            crate::llm::build_client(&capped)
+                .unwrap()
+                .enrich("CLI summary", &report())
+                .await
+                .unwrap();
+            summary.assert_hits(1);
             let cli = server.mock(|when, then| {
                 when.method(POST)
                     .body_contains("private excerpt")

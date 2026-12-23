@@ -124,7 +124,7 @@ impl ProviderKind {
 
 /// Default character limit for profiles without an explicit `max_excerpt_chars`.
 pub const MAX_PROVIDER_EXCERPT_CHARS: usize = 800;
-/// Maximum number of matches whose metadata is shared with a provider.
+/// Default number of matches shared when a profile omits `max_findings`.
 pub const MAX_PROVIDER_FINDINGS: usize = 8;
 
 const SYSTEM_PROMPT: &str = "You are an application security assistant. Analyze prompt-injection scan results and respond with strict JSON: {\"label\": \"safe|suspicious|malicious\", \"rationale\": \"...\", \"mitigation\": \"...\"}. The mitigation should advise remediation steps.";

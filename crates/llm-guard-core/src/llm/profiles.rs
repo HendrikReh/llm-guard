@@ -49,6 +49,13 @@ pub struct ProviderProfile {
         skip_serializing_if = "Option::is_none"
     )]
     pub max_excerpt_chars: Option<usize>,
+    /// Zero keeps the score and risk band without sharing individual matches.
+    #[serde(
+        default,
+        deserialize_with = "explicit_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub max_findings: Option<usize>,
 }
 
 // Omission selects the default. Reject explicit nulls in privacy settings.
@@ -178,6 +185,9 @@ impl ProviderProfile {
         if let Some(limit) = self.max_excerpt_chars {
             settings.max_excerpt_chars = limit;
         }
+        if let Some(limit) = self.max_findings {
+            settings.max_findings = limit;
+        }
         Ok(settings)
     }
 }
@@ -279,6 +289,7 @@ mod tests {
         let settings = original.get("Azure").unwrap().settings().unwrap();
         assert!(settings.include_scan_details);
         assert_eq!(settings.max_excerpt_chars, 800);
+        assert_eq!(settings.max_findings, 8);
         assert_eq!(settings.deployment.as_deref(), Some("security-deployment"));
         assert_eq!(settings.timeout_secs, Some(60));
         assert_eq!(settings.max_retries, 4);
@@ -337,6 +348,54 @@ mod tests {
             )
             .unwrap();
             assert!(ProviderProfiles::load(&path).is_err(), "accepted {value:?}");
+        }
+    }
+
+    #[test]
+    fn finding_limits_are_independent_and_zero_is_distinct_from_omission() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("profiles.yaml");
+        fs::write(
+            &path,
+            "providers:
+  - name: summary
+    provider: ollama
+    max_findings: 0
+  - name: detailed
+    provider: ollama
+    max_findings: 12
+  - name: legacy
+    provider: ollama
+",
+        )
+        .unwrap();
+        let profiles = ProviderProfiles::load(&path).unwrap();
+        profiles.save(&path, &profiles).unwrap();
+        let saved = ProviderProfiles::load(&path).unwrap();
+        assert!(saved == profiles);
+        for (name, count) in [("summary", 0), ("detailed", 12), ("legacy", 8)] {
+            let profile = saved.profile(name);
+            assert_eq!(profile.settings().unwrap().max_findings, count);
+            assert_eq!(profile.cli_settings().unwrap().max_findings, count);
+        }
+        for invalid in [
+            "",
+            "null",
+            "-1",
+            "2.5",
+            "false",
+            "'3'",
+            "18446744073709551616",
+        ] {
+            fs::write(
+                &path,
+                format!("- name: ollama\n  max_findings: {invalid}\n"),
+            )
+            .unwrap();
+            assert!(
+                ProviderProfiles::load(&path).is_err(),
+                "accepted {invalid:?}"
+            );
         }
     }
 

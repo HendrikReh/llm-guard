@@ -15,12 +15,12 @@ A quote, a code sample or a training document can trigger the rules. A harmful p
 | CLI `scan` | The CLI reads UTF-8 input into memory and writes a report to stdout. The default input limit is 1,000,000 bytes. |
 | `scan --tail` | The CLI also keeps the last snapshot in memory to skip repeats. |
 | `--with-llm --provider noop` | Exercises the verdict path without an external request. |
-| `--with-llm` with a live provider | The CLI applies the profile’s `max_excerpt_chars` and `include_scan_details` settings without a preview. Live calls can incur charges. |
+| `--with-llm` with a live provider | The CLI applies the profile’s `max_excerpt_chars`, `max_findings` and `include_scan_details` settings without a preview. Live calls can incur charges. |
 | `health` | Sends a synthetic probe. Select one provider when sharing an environment key across profiles. Use `--dry-run` to stop after client construction. |
 
 Inspector and the CLI send up to 800 masked characters by default. Set `max_excerpt_chars` on a [named profile](INSPECTOR.md#configure-the-same-profiles-in-yaml) to change that limit. A prompt that fits can be sent in full. Raising the limit can expose more text.
 
-The score, risk band and up to eight rule IDs, spans and weights can describe matches beyond the excerpt. Set `include_scan_details: false` to keep that metadata local.
+The score and risk band reflect the full scan. Rule IDs, spans and weights can describe matches beyond the excerpt. The default limit is eight findings. Use `max_findings: 0` to withhold individual matches or `include_scan_details: false` to keep all scan metadata local.
 
 The scanner matches the original input. It masks common email addresses, bearer credentials, key prefixes and labeled secrets before extracting local report windows or provider excerpts. Each masked byte becomes an asterisk to preserve byte offsets. Local excerpts contain up to 240 characters. This is best-effort masking. Secrets in unrecognized formats can remain visible, and the mask reveals the original byte length.
 

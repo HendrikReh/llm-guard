@@ -3,7 +3,7 @@
 > **AI Coding Hackathon Project** | Real-time development progress tracker
 
 **Plan owner:** hendrik.reh@outlook.com
-**Last updated:** 2025-10-17 (refreshed progress on rig.rs integration and CLI docs)
+**Last updated** 2026-12-23 for v0.10.0
 **Context:** [AI Coding Accelerator](https://maven.com/nila/ai-coding-accelerator) hackathon
 
 **Status key:** `[ ]` not started • `[~]` in progress • `[x]` done
@@ -16,9 +16,7 @@ This living document tracks implementation progress for the LLM-Guard project, d
 
 ### Current Snapshot
 
-- ✅ Core scanner pipeline, reporting, and multi-provider LLM integration (OpenAI, Anthropic, Gemini, Azure via `rig.rs`) are in place.
-- ⚒️ Hardening and DX polish (expanded tests, release documentation) remain open.
-- 🎯 Immediate focus: package the next release, groom stretch features, and capture performance benchmarks to inform future iterations.
+Version 0.10.0 adds the native GPUI Inspector, the local WebAssembly demo and shared provider profiles. Inspector and the CLI enforce the same limits on masked excerpts and findings. The [release checklist](docs/RELEASE_CHECKLIST.md) covers the macOS packages and their checksums.
 
 **Related Documentation:**
 - **[`PRD.md`](./PRD.md)** — Product requirements and technical specifications

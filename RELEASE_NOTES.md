@@ -1,6 +1,11 @@
 # Release notes
 
-## Unreleased
+## LLM-Guard v0.10.0
+
+- [Inspector](docs/INSPECTOR.md) brings local scans, highlighted findings, revision comparisons and light and dark themes to macOS. Download the Apple Silicon app and CLI from [GitHub Releases](https://github.com/HendrikReh/llm-guard/releases/tag/v0.10.0).
+- Set up named providers in Inspector or [YAML](llm_providers.example.yaml). Before confirming a model request, edit the masked excerpt, choose whether to include scan details and inspect the exact JSON.
+- Set **Max findings** or `max_findings` per profile. The default is eight, highest weight first. Zero keeps individual findings local while sharing the score and band. Turn off **Include scan details** to keep all scan metadata local.
+- Existing YAML profiles keep their previous behavior. Rust code that constructs `ProviderProfile` or `LlmSettings` directly must account for the new disclosure fields.
 
 - The CLI embeds the default rules. If you previously relied on automatic loading of `./rules`, pass `--rules-dir ./rules` to use local files. Empty and missing custom packs fail.
 - Updated the bundled rules for instruction overrides, prompt disclosure, command requests and system credential files. The three example prompts now cover all risk bands.

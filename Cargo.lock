@@ -1488,7 +1488,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "llm-guard-cli"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -1507,7 +1507,7 @@ dependencies = [
 
 [[package]]
 name = "llm-guard-core"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -1532,7 +1532,7 @@ dependencies = [
 
 [[package]]
 name = "llm-guard-web"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "llm-guard-core",
  "wasm-bindgen",

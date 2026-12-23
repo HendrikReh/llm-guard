@@ -41,7 +41,7 @@ impl AzureOpenAiClient {
         );
 
         let http = Client::builder()
-            .user_agent("llm-guard/0.1")
+            .user_agent(concat!("llm-guard/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(settings.timeout_secs.unwrap_or(30)))
             .build()
             .context("failed to build Azure OpenAI HTTP client")?;
@@ -186,6 +186,7 @@ mod tests {
             max_retries: 0,
             include_scan_details: true,
             max_excerpt_chars: crate::llm::MAX_PROVIDER_EXCERPT_CHARS,
+            max_findings: crate::llm::MAX_PROVIDER_FINDINGS,
             api_version: Some("2024-02-15-preview".into()),
         }
     }
