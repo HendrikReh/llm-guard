@@ -1,8 +1,16 @@
 [workspace]
 members = [
-    "crates/llm-guard-cli", "crates/llm-guard-core",
+    "crates/llm-guard-cli",
+    "crates/llm-guard-core",
+    "crates/llm-guard-web",
 ]
 resolver = "2"
+
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = true
+strip = "debuginfo"
 
 [workspace.package]
 edition = "2021"

@@ -1532,6 +1532,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "llm-guard-web"
+version = "0.9.1"
+dependencies = [
+ "llm-guard-core",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"

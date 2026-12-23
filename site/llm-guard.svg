@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>LLM-Guard</title>
+  <defs>
+    <linearGradient id="glass" x2=".8" y2="1">
+      <stop stop-color="#baffdb"/><stop offset=".48" stop-color="#60f4bb"/><stop offset="1" stop-color="#14baa7"/>
+    </linearGradient>
+  </defs>
+  <path d="M32 2 58 12v18q0 17-26 32Q6 47 6 30V12Z" fill="#0c2022" stroke="#0c2022" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M32 3 57 13v16q0 17-25 32Q7 46 7 29V13Z" stroke="url(#glass)" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M20 22 30 31 20 40M34 40h10" stroke="url(#glass)" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"/>
+</svg>
