@@ -29,11 +29,13 @@ The sun or moon in the toolbar changes the whole app. Inspector follows your OS 
 
 Choose **Send masked excerpt** to open a local preview. Check the profile, model, full destination URL and retry limit at the top. Opening the preview, editing and switching tabs make no network requests.
 
+**Include scan details** starts on for each new request. Turn it off from any tab to keep the original score, risk band and findings local. **Request JSON** immediately removes `score`, `risk_band` and `top_findings`. The provider still receives your reviewed excerpt, the model instructions and provider options. Turning the switch back on restores the scan details and preserves your edits.
+
 | Tab | What to check |
 | --- | --- |
 | **Masked excerpt** | Edit the text for this request only. Inspector starts with the first 800 characters of the masked prompt or the full prompt if shorter. **Restore** brings back that initial excerpt. |
-| **Scan details** | The original risk score, risk band and up to eight matches with rule IDs, byte ranges and weights. Editing the excerpt leaves these unchanged. |
-| **Request JSON** | The complete, read-only request body updates with the excerpt. It includes the model instructions and provider options. Authentication header values stay hidden. |
+| **Scan details** | The original risk score, risk band and up to eight matches with rule IDs, byte ranges and weights. The tab says **Local only** when these are excluded. |
+| **Request JSON** | The complete, read-only body updates as you edit the excerpt or toggle scan details. Authentication header values stay hidden. |
 
 For example, replace a customer name with `[customer]`, then open **Request JSON** to check the replacement. If an edit introduces a recognized secret, choose **Apply masking** or remove the sensitive text before confirming. Shorten edits over 800 characters to continue. Inspector never silently cuts an edit short. [Masking can miss secrets](SECURITY.md).
 
@@ -90,4 +92,4 @@ Ollama, oMLX, Hermes and OpenRouter use Chat Completions. Supply a server root, 
 - Prefer `api_key_env`. Only the variable name is stored. The app uses that exact variable and ignores generic CLI overrides. See the [CLI precedence rules](USAGE.md#optional-providers).
 - A literal `api_key` is masked on screen and **stored as plaintext**. Keep the file private and out of Git. The app writes a private temporary file and replaces the target atomically. Saving normalizes YAML and removes comments. A changed configuration must be reloaded before saving.
 - Use only a trusted configuration file and check the destination. A gateway on localhost may call another provider or run agent tools. Keep agent tools disabled when handling untrusted text. The Inspector cannot enforce server policy.
-- Scans run locally and revision history stays in memory. A confirmed request includes up to 800 characters of the reviewed excerpt. Even if you clear the excerpt, the provider receives the original scan details, including match positions. Inspector excludes the text of individual findings.
+- Scans run locally and revision history stays in memory. Clear the excerpt and leave **Include scan details** on to share just the scan metadata. If you also turn it off, Inspector disables confirmation until you provide text or include the details again.

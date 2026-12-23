@@ -11,7 +11,7 @@ A quote, a code sample or a training document can trigger the rules. A harmful p
 | Mode | Data handling |
 | --- | --- |
 | [Browser demo](https://hendrikreh.github.io/llm-guard/) | The site loads the scanner from GitHub Pages. WebAssembly processes up to 4,096 Unicode scalar values locally. The app does not upload or persist prompt text. |
-| Inspector | The editor and up to five recent scans stay in memory. **Validate** and the [editable preview](INSPECTOR.md#review-a-request-before-sending) run locally. **Confirm & send** sends the reviewed excerpt and the original scan metadata to the selected provider. Cancel or Escape discards the draft. |
+| Inspector | The editor and up to five recent scans stay in memory. **Validate** and the [editable preview](INSPECTOR.md#review-a-request-before-sending) run locally. **Confirm & send** shares the reviewed excerpt. Turn off **Include scan details** to omit the score, risk band and all match metadata. Each new preview starts with details included. Cancel or Escape discards the draft. |
 | CLI `scan` | The CLI reads UTF-8 input into memory and writes a report to stdout. The default input limit is 1,000,000 bytes. |
 | `scan --tail` | The CLI also keeps the last snapshot in memory to skip repeats. |
 | `--with-llm --provider noop` | Exercises the verdict path without an external request. |

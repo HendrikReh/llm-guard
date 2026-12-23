@@ -63,8 +63,13 @@ pub(super) enum ReviewFormat {
 }
 
 impl ReviewFormat {
-    fn encode(&self, model: &str, data: &ReviewData) -> Result<String> {
-        let context = data.json();
+    fn encode(&self, model: &str, data: &ReviewData, include_scan_details: bool) -> Result<String> {
+        let context = if include_scan_details {
+            data.json()
+        } else {
+            // Only the excerpt crosses this boundary, even if ReviewData gains new fields.
+            serde_json::json!({ "input_excerpt": data.input_excerpt }).to_string()
+        };
         match self {
             Self::Chat => openai::encode(model, context),
             Self::Gemini => gemini::encode(context),
@@ -77,6 +82,7 @@ impl ReviewFormat {
 /// do not derive Debug or expose request headers containing credentials.
 pub struct PreparedReview {
     data: ReviewData,
+    include_scan_details: bool,
     model: String,
     body: String,
     http: Client,
@@ -119,10 +125,12 @@ impl PreparedReview {
         request: RequestBuilder,
         max_retries: u32,
     ) -> Result<Self> {
-        let body = format.encode(&model, &data)?;
+        let include_scan_details = true;
+        let body = format.encode(&model, &data, include_scan_details)?;
         let request = request.header(CONTENT_TYPE, "application/json").build()?;
         Ok(Self {
             data,
+            include_scan_details,
             model,
             body,
             http,
@@ -132,9 +140,14 @@ impl PreparedReview {
         })
     }
 
-    /// Edit only the excerpt. Keep the original scan metadata, URL, credentials
-    /// and model. Publish the new data and wire body together, or neither.
+    /// Edit only the excerpt, retaining the current choice about sharing scan details.
     pub fn set_excerpt(&mut self, text: &str) -> Result<()> {
+        self.set_content(text, self.include_scan_details)
+    }
+
+    /// Update the excerpt and disclosure choice together. The original scan stays
+    /// available locally even when it is excluded from the serialized body.
+    pub fn set_content(&mut self, text: &str, include_scan_details: bool) -> Result<()> {
         let limit = MAX_PROVIDER_EXCERPT_CHARS;
         ensure!(
             text.chars().nth(limit).is_none(),
@@ -146,17 +159,25 @@ impl PreparedReview {
             masked.chars().nth(limit).is_none(),
             "Shorten the excerpt to {limit} characters after masking."
         );
-        if self.data.input_excerpt != masked {
+        if self.data.input_excerpt != masked || self.include_scan_details != include_scan_details {
             let data = ReviewData {
                 input_excerpt: masked.into_owned(),
                 ..self.data.clone()
             };
-            self.body = self.format.encode(&self.model, &data)?;
+            self.body = self
+                .format
+                .encode(&self.model, &data, include_scan_details)?;
             self.data = data;
+            self.include_scan_details = include_scan_details;
         }
         Ok(())
     }
 
+    pub fn includes_scan_details(&self) -> bool {
+        self.include_scan_details
+    }
+
+    /// Local review data, including any details excluded from `body()`.
     pub fn data(&self) -> &ReviewData {
         &self.data
     }
@@ -294,6 +315,34 @@ mod tests {
     }
 
     #[test]
+    fn excluding_scan_details_survives_edits_and_is_reversible() {
+        let config = settings("ollama", "http://localhost".into());
+        let mut review = PreparedReview::prepare(&config, "original", &report())
+            .unwrap()
+            .unwrap();
+        assert!(review.includes_scan_details());
+        let full = review.body().to_owned();
+        review.set_content("original", false).unwrap();
+        assert!(!review.includes_scan_details());
+        assert_eq!(review.data().top_findings.len(), MAX_PROVIDER_FINDINGS);
+        assert_eq!(review.data().score, 40.0);
+        review.set_excerpt("revised user@example.org").unwrap();
+        let body: serde_json::Value = serde_json::from_str(review.body()).unwrap();
+        let input: serde_json::Value =
+            serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(input, json!({"input_excerpt": "revised ****************"}));
+
+        let previous = review.body().to_owned();
+        assert!(review
+            .set_content(&"x".repeat(MAX_PROVIDER_EXCERPT_CHARS + 1), true)
+            .is_err());
+        assert!(!review.includes_scan_details());
+        assert_eq!(review.body(), previous);
+        review.set_content("original", true).unwrap();
+        assert_eq!(review.body(), full);
+    }
+
+    #[test]
     fn offline_profile_has_no_outbound_data() {
         let profile = settings("noop", "http://localhost".into());
         assert!(PreparedReview::prepare(&profile, "private", &report())
@@ -405,6 +454,27 @@ mod tests {
             review.set_excerpt(edit).unwrap();
             assert_eq!(review.url(), destination);
             assert_eq!(review.body(), expected.body());
+            review.set_content(edit, false).unwrap();
+            assert_eq!(review.url(), destination);
+            assert_eq!(review.header_summary(), expected.header_summary());
+            assert_eq!(review.data().input_excerpt, expected.data().input_excerpt);
+            assert!(review.body().contains("Revised"));
+            assert!(review.body().contains("application security assistant"));
+            for field in [
+                "score",
+                "risk_band",
+                "top_findings",
+                "CODE_TEST",
+                "rule_id",
+                "span",
+                "weight",
+                "example.org",
+            ] {
+                assert!(
+                    !review.body().contains(field),
+                    "{provider} included {field}"
+                );
+            }
             let answer = r#"{"label":"safe","rationale":"test","mitigation":"none"}"#;
             let response = match provider {
                 "openai" => {
@@ -420,29 +490,31 @@ mod tests {
                 _ => json!({"id":"1","model":"review-model","created":1,"object":"chat.completion",
                     "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":answer}}]}),
             };
-            let mock = server.mock(|when, then| {
-                let key = if auth == "authorization" {
-                    format!("Bearer {}", config.api_key)
-                } else {
-                    config.api_key.clone()
-                };
-                let when = when
-                    .method(POST)
-                    .path(path)
-                    .body(review.body())
-                    .header(auth, key);
-                if provider == "azure" {
-                    when.query_param("api-version", "2024-10-21");
-                }
-                then.status(200).json_body(response);
-            });
-            mock.assert_hits(0);
-            let result = review
-                .send()
-                .await
-                .unwrap_or_else(|e| panic!("{provider} {e:?}"));
-            assert_eq!(result.label, "safe");
-            mock.assert_hits(1);
+            for review in [expected, review] {
+                let mock = server.mock(|when, then| {
+                    let key = if auth == "authorization" {
+                        format!("Bearer {}", config.api_key)
+                    } else {
+                        config.api_key.clone()
+                    };
+                    let when = when
+                        .method(POST)
+                        .path(path)
+                        .body(review.body())
+                        .header(auth, key);
+                    if provider == "azure" {
+                        when.query_param("api-version", "2024-10-21");
+                    }
+                    then.status(200).json_body(response.clone());
+                });
+                mock.assert_hits(0);
+                let result = review
+                    .send()
+                    .await
+                    .unwrap_or_else(|e| panic!("{provider} {e:?}"));
+                assert_eq!(result.label, "safe");
+                mock.assert_hits(1);
+            }
         }
     }
 }
