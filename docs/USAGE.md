@@ -107,6 +107,8 @@ For `scan`, provider selection uses `--provider`, then `LLM_GUARD_PROVIDER`, the
 
 The CLI and desktop app read `llm_providers.yaml` from the working directory. Pass `--providers-config FILE` to select another file. Prefer `api_key_env` to reference a provider-specific secret. `api_key` stores a literal key in plaintext. Local presets ignore `LLM_GUARD_API_KEY` to keep unrelated credentials away from local servers. See the [complete YAML example](../llm_providers.example.yaml).
 
+Set `include_scan_details: false` under a provider profile to omit the score, risk band and findings from model requests. The CLI still sends the masked excerpt and retains the complete local report. Omitting the setting defaults to `true`. Inspector can override the saved value for one request in its preview.
+
 ### Troubleshooting
 
 - If the report says `unknown`, the provider returned an empty or unparseable response. If a live call fails, the CLI warns on stderr and returns the local scan with a null verdict. Invalid provider configuration fails before scanning. Verify your provider, endpoint and model.

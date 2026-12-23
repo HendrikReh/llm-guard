@@ -13,10 +13,14 @@ pub struct LlmSettings {
     pub workspace: Option<String>,
     pub timeout_secs: Option<u64>,
     pub max_retries: u32,
+    /// Whether this profile shares scan metadata alongside the masked excerpt.
+    pub include_scan_details: bool,
     pub api_version: Option<String>,
 }
 
 impl LlmSettings {
+    pub const DEFAULT_INCLUDE_SCAN_DETAILS: bool = true;
+
     const PROVIDER_ENV: &'static str = "LLM_GUARD_PROVIDER";
     const API_KEY_ENV: &'static str = "LLM_GUARD_API_KEY";
     const ENDPOINT_ENV: &'static str = "LLM_GUARD_ENDPOINT";
@@ -97,6 +101,7 @@ impl LlmSettings {
             workspace,
             timeout_secs,
             max_retries,
+            include_scan_details: Self::DEFAULT_INCLUDE_SCAN_DETAILS,
             api_version,
         })
     }

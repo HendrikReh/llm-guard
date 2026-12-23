@@ -14,6 +14,7 @@ pub struct OpenAiClient {
     api_key: String,
     model: String,
     max_retries: u32,
+    include_scan_details: bool,
 }
 
 impl OpenAiClient {
@@ -62,6 +63,7 @@ impl OpenAiClient {
             api_key: settings.api_key.clone(),
             model: model.to_owned(),
             max_retries: settings.max_retries,
+            include_scan_details: settings.include_scan_details,
         })
     }
 
@@ -77,6 +79,7 @@ impl OpenAiClient {
             self.http.clone(),
             request,
             self.max_retries,
+            self.include_scan_details,
         )
     }
 }
@@ -183,6 +186,7 @@ mod tests {
             workspace: None,
             timeout_secs: Some(5),
             max_retries: 0,
+            include_scan_details: true,
             api_version: None,
         }
     }

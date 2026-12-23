@@ -20,16 +20,17 @@ The sun or moon in the toolbar changes the whole app. Inspector follows your OS 
 
 1. Open **Providers**. Choose a preset under **New profile**, or select a saved name to edit it. Use distinct names for different models on the same server.
 2. Check the provider ID, model and base URL. Use the model ID your server actually lists. For authentication, enter the **name** of a variable available to the app in **API key variable**, or enter a literal key in **API key**. Leave both blank for a server without authentication.
-3. Choose **Validate** to check local settings without making a network request. **Save & use** writes the profile and selects it. **Unset default** keeps the saved profiles. **Reload** discards unsaved form edits and reads changes made in a text editor. **Delete** needs a second click.
-4. Return to **Inspect** and scan your prompt. Hover over **Local scanner** or **Send masked excerpt** for a summary of what stays local and what the selected provider receives.
+3. Set **Include scan details by default** for this profile. Turn it off to keep the score, risk level and match metadata local. This setting also applies to the CLI. The offline **Noop** preset has no sharing switch.
+4. Choose **Validate** to check local settings without making a network request. **Save & use** writes the profile and selects it. **Unset default** keeps the saved profiles. **Reload** discards unsaved form edits and reads changes made in a text editor. **Delete** needs a second click.
+5. Return to **Inspect** and scan your prompt. Hover over **Local scanner** or **Send masked excerpt** to check the active profile’s default.
 
-![Provider editor in light mode](inspector-providers.png)
+![Provider editor with Include scan details by default turned off](inspector-providers.png)
 
 ## Review a request before sending
 
 Choose **Send masked excerpt** to open a local preview. Check the profile, model, full destination URL and retry limit at the top. Opening the preview, editing and switching tabs make no network requests.
 
-**Include scan details** starts on for each new request. Turn it off from any tab to keep the original score, risk band and findings local. **Request JSON** immediately removes `score`, `risk_band` and `top_findings`. The provider still receives your reviewed excerpt, the model instructions and provider options. Turning the switch back on restores the scan details and preserves your edits.
+**Include scan details** starts at the saved profile setting. Change it from any tab for this request only. Turning it off immediately removes `score`, `risk_band` and `top_findings` from **Request JSON**. The provider still receives your reviewed excerpt, the model instructions and provider options. The next preview uses the saved default again, even if you confirmed the override.
 
 | Tab | What to check |
 | --- | --- |
@@ -52,7 +53,7 @@ cargo run --locked --manifest-path inspector/Cargo.toml -- --providers-config "$
 llm-guard-cli --providers-config "$HOME/.config/llm-guard/llm_providers.yaml" health --provider desk --dry-run
 ```
 
-A minimal file with two profiles looks like this.
+Set `include_scan_details` to `true` or `false` under each profile. Omitting it keeps the original default of `true`. In this example, `desk` includes the scan metadata and `cloud` keeps it local. Profiles can have different defaults even if they use the same provider.
 
 ```yaml
 default_provider: desk
@@ -63,10 +64,12 @@ providers:
     endpoint: http://127.0.0.1:11434/v1
     timeout_secs: 60
     max_retries: 1
+    include_scan_details: true
   - name: cloud
     provider: openrouter
     model: openai/gpt-4o-mini
     api_key_env: OPENROUTER_API_KEY
+    include_scan_details: false
 ```
 
 Choose a saved profile by name, for example `llm-guard-cli scan --file examples/prompt_safe.txt --with-llm --provider desk`. The [complete example](../llm_providers.example.yaml) includes every preset. If `provider` is omitted, the profile name doubles as the provider ID. Old YAML lists still load. Names are unique ignoring ASCII case.

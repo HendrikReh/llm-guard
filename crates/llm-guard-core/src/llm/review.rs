@@ -51,8 +51,13 @@ impl ReviewData {
         }
     }
 
-    pub(super) fn json(&self) -> String {
-        serde_json::json!(self).to_string()
+    pub(super) fn json(&self, include_scan_details: bool) -> String {
+        if include_scan_details {
+            serde_json::json!(self).to_string()
+        } else {
+            // Only the excerpt crosses this boundary, even if ReviewData gains new fields.
+            serde_json::json!({ "input_excerpt": self.input_excerpt }).to_string()
+        }
     }
 }
 
@@ -64,12 +69,7 @@ pub(super) enum ReviewFormat {
 
 impl ReviewFormat {
     fn encode(&self, model: &str, data: &ReviewData, include_scan_details: bool) -> Result<String> {
-        let context = if include_scan_details {
-            data.json()
-        } else {
-            // Only the excerpt crosses this boundary, even if ReviewData gains new fields.
-            serde_json::json!({ "input_excerpt": data.input_excerpt }).to_string()
-        };
+        let context = data.json(include_scan_details);
         match self {
             Self::Chat => openai::encode(model, context),
             Self::Gemini => gemini::encode(context),
@@ -124,8 +124,8 @@ impl PreparedReview {
         http: Client,
         request: RequestBuilder,
         max_retries: u32,
+        include_scan_details: bool,
     ) -> Result<Self> {
-        let include_scan_details = true;
         let body = format.encode(&model, &data, include_scan_details)?;
         let request = request.header(CONTENT_TYPE, "application/json").build()?;
         Ok(Self {
@@ -270,6 +270,7 @@ mod tests {
             api_version: None,
             timeout_secs: Some(5),
             max_retries: 0,
+            include_scan_details: true,
         }
     }
 
@@ -429,7 +430,7 @@ mod tests {
             assert!(review.header_summary().contains("[hidden]"));
             let body: serde_json::Value = serde_json::from_str(review.body()).unwrap();
             assert!(review.body().contains("application security assistant"));
-            let scan = data.json();
+            let scan = data.json(true);
             assert!(body
                 .to_string()
                 .contains(serde_json::to_string(&scan).unwrap().trim_matches('"')));
@@ -455,6 +456,15 @@ mod tests {
             assert_eq!(review.url(), destination);
             assert_eq!(review.body(), expected.body());
             review.set_content(edit, false).unwrap();
+            let mut private = config.clone();
+            private.include_scan_details = false;
+            let mut first_preview = PreparedReview::prepare(&private, edit, &report())
+                .unwrap()
+                .unwrap();
+            assert!(!first_preview.includes_scan_details(), "{provider}");
+            assert_eq!(first_preview.body(), review.body(), "{provider}");
+            first_preview.set_content(edit, true).unwrap();
+            assert_eq!(first_preview.body(), expected.body(), "{provider}");
             assert_eq!(review.url(), destination);
             assert_eq!(review.header_summary(), expected.header_summary());
             assert_eq!(review.data().input_excerpt, expected.data().input_excerpt);
@@ -483,7 +493,7 @@ mod tests {
                     "status":"completed","content":[{"type":"output_text","text":answer,"annotations":[]}]}]})
                 }
                 "anthropic" => {
-                    json!({"id":"1","role":"assistant","model":"review-model","content":[{"type":"text","text":answer}],
+                    json!({"type":"message","id":"1","role":"assistant","model":"review-model","content":[{"type":"text","text":answer}],
                     "usage":{"input_tokens":10,"output_tokens":5}})
                 }
                 "gemini" => json!({"candidates":[{"content":{"parts":[{"text":answer}]}}]}),
@@ -515,6 +525,26 @@ mod tests {
                 assert_eq!(result.label, "safe");
                 mock.assert_hits(1);
             }
+            // CLI clients (including the Rig SDK paths) must honor the same opt-out.
+            let cli = server.mock(|when, then| {
+                when.method(POST)
+                    .body_contains("private excerpt")
+                    .matches(|request| {
+                        let body =
+                            String::from_utf8_lossy(request.body.as_deref().unwrap_or_default());
+                        body.contains("input_excerpt")
+                            && !["score", "risk_band", "top_findings", "CODE_TEST"]
+                                .iter()
+                                .any(|key| body.contains(key))
+                    });
+                then.status(200).json_body(response);
+            });
+            let client = crate::llm::build_client(&private).unwrap();
+            client
+                .enrich("private excerpt", &report())
+                .await
+                .unwrap_or_else(|e| panic!("CLI {provider} {e:?}"));
+            cli.assert_hits(1);
         }
     }
 }

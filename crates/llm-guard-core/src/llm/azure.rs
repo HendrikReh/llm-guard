@@ -13,6 +13,7 @@ pub struct AzureOpenAiClient {
     url: String,
     api_key: String,
     max_retries: u32,
+    include_scan_details: bool,
 }
 
 impl AzureOpenAiClient {
@@ -50,6 +51,7 @@ impl AzureOpenAiClient {
             url,
             api_key: settings.api_key.clone(),
             max_retries: settings.max_retries,
+            include_scan_details: settings.include_scan_details,
         })
     }
 }
@@ -65,7 +67,7 @@ impl LlmClient for AzureOpenAiClient {
                 },
                 ChatMessage {
                     role: "user".into(),
-                    content: super::scan_context(input, report),
+                    content: super::scan_context(input, report, self.include_scan_details),
                 },
             ],
             temperature: 0.1,
@@ -182,6 +184,7 @@ mod tests {
             workspace: None,
             timeout_secs: Some(5),
             max_retries: 0,
+            include_scan_details: true,
             api_version: Some("2024-02-15-preview".into()),
         }
     }

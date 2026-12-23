@@ -7,6 +7,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         h_flex,
         input::{Input, InputState},
+        switch::Switch,
         v_flex, ActiveTheme, Disableable, Placement, Selectable, Sizable,
     },
     div,
@@ -16,7 +17,7 @@ use gpui_kit::{
 use llm_guard_core::{
     build_client,
     llm::{
-        PreparedReview, ProviderKind, ProviderProfile, ProviderProfiles,
+        LlmSettings, PreparedReview, ProviderKind, ProviderProfile, ProviderProfiles,
         MAX_PROVIDER_EXCERPT_CHARS, MAX_PROVIDER_FINDINGS,
     },
     LlmVerdict,
@@ -78,6 +79,7 @@ const LABELS: [&str; 12] = [
 struct Form {
     index: Option<usize>,
     fields: Vec<Entity<InputState>>,
+    include_scan_details: Option<bool>,
 }
 
 impl Form {
@@ -122,7 +124,16 @@ impl Form {
                 })
             })
             .collect();
-        Self { index, fields }
+        Self {
+            index,
+            fields,
+            include_scan_details: profile.include_scan_details,
+        }
+    }
+
+    fn is_offline(&self, cx: &App) -> bool {
+        ProviderKind::from_provider(self.fields[1].read(cx).value().trim())
+            .is_ok_and(|kind| kind == ProviderKind::Noop)
     }
 
     fn read(&self, cx: &App) -> Result<ProviderProfile> {
@@ -150,6 +161,7 @@ impl Form {
             api_version: value(9),
             project: value(10),
             workspace: value(11),
+            include_scan_details: self.include_scan_details,
         };
         profile.validate()?;
         Ok(profile)
@@ -314,13 +326,22 @@ impl Providers {
             return format!("{LOCAL}\nWith Noop selected, “Send masked excerpt” sends nothing.")
                 .into();
         }
+        let sharing = if self
+            .active()
+            .and_then(|p| p.include_scan_details)
+            .unwrap_or(LlmSettings::DEFAULT_INCLUDE_SCAN_DETAILS)
+        {
+            "on"
+        } else {
+            "off"
+        };
         format!(
             "{LOCAL}\n\n\
              “Send masked excerpt” opens an editable preview.\n\
-             After you confirm, the provider receives your excerpt\n\
-             (up to {MAX_PROVIDER_EXCERPT_CHARS} characters). Turn off “Include scan details”\n\
-             to keep the risk score, level, rule IDs, positions and\n\
-             weights for up to {MAX_PROVIDER_FINDINGS} matches on this device.\n\n\
+             After confirmation, the provider receives your excerpt\n\
+             (up to {MAX_PROVIDER_EXCERPT_CHARS} characters). “Include scan details” starts {sharing}.\n\
+             When on, it also sends the risk score and level, plus rule\n\
+             IDs, positions and weights for up to {MAX_PROVIDER_FINDINGS} matches.\n\n\
              Short prompts may be sent in full. Masking can miss secrets."
         )
         .into()
@@ -402,8 +423,28 @@ impl Inspector {
                     })),
             );
         }
-        let form = v_flex().id("settings-form").overflow_y_scroll().min_h_0().flex_1().p_5().gap_3()
+        let heading = h_flex()
+            .justify_between()
+            .gap_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).child("Model provider"))
+            .when(!state.form.is_offline(cx), |heading| {
+                let include = state.form.include_scan_details.unwrap_or(LlmSettings::DEFAULT_INCLUDE_SCAN_DETAILS);
+                heading.child(
+                    Switch::new("profile-scan-details")
+                        .small()
+                        .label("Include scan details by default")
+                        .checked(include)
+                        .tooltip("Share the risk score, level and matches with this provider.\nThe CLI uses this default too. You can override it for one\nrequest in the Inspector preview.")
+                        .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                            this.providers.form.include_scan_details = Some(*checked);
+                            this.providers.confirm_delete = false;
+                            this.providers.status = "Select Save & use to apply this default.".into();
+                            cx.notify();
+                        })),
+                )
+            });
+        let form = v_flex().id("settings-form").overflow_y_scroll().min_h_0().flex_1().p_5().gap_3()
+            .child(heading)
             .child(state.form.controls(cx))
             .child(div().text_sm().text_color(theme.muted_foreground)
                 .child("Use a key variable or a literal key, never both. Saving rewrites the YAML file without comments. Only use trusted endpoints."))
@@ -643,6 +684,7 @@ mod tests {
             window.click("providers", cx);
             let noop = PRESETS.iter().position(|p| p.1 == "noop").unwrap();
             window.click(("preset", noop), cx);
+            assert!(window.try_find("profile-scan-details").is_none());
             window.click("save-profile", cx);
             window.click("inspect", cx);
             let offline = window.find("ask");
@@ -660,6 +702,81 @@ mod tests {
                 view.read(cx).providers.verdict.as_ref().unwrap().label,
                 "unavailable"
             );
+            assert!(!view.read(cx).providers.busy);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn profile_scan_defaults_are_saved_and_preview_overrides_are_temporary(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::test::TestQueryExt;
+        const DEFAULT: &str = "profile-scan-details";
+        const PREVIEW: &str = "include-scan-details";
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("providers.yaml");
+        std::fs::write(&config, "default_provider: desk\nproviders:\n  - name: desk\n    provider: ollama\n    model: local\n  - name: remote\n    provider: ollama\n    model: local\n    include_scan_details: false\n").unwrap();
+        let (handle, view) = cx.update(|cx| {
+            crate::init_app(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Inspector::new(None, config.clone(), window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("providers", cx);
+            assert_eq!(window.find(DEFAULT).checked(), Some(true));
+            window.click(("profile", 1usize), cx);
+            assert_eq!(window.find(DEFAULT).checked(), Some(false));
+            window.click("save-profile", cx);
+            window.click("reload", cx);
+            let saved = std::fs::read(&config).unwrap();
+            window.click(DEFAULT, cx);
+            assert_eq!(window.find(DEFAULT).checked(), Some(true));
+            // Unsaved form edits cannot affect a review.
+            window.click("inspect", cx);
+            assert!(window
+                .find("ask")
+                .description()
+                .unwrap()
+                .contains("starts off"));
+            window.click("ask", cx);
+            assert_eq!(window.find(PREVIEW).checked(), Some(false));
+            window.click("review-json", cx);
+            let shows_score = |window: &Window| {
+                window
+                    .find_by_label("Exact JSON request body")
+                    .value()
+                    .unwrap()
+                    .contains("risk_band")
+            };
+            assert!(!shows_score(window));
+            window.click(PREVIEW, cx);
+            assert!(shows_score(window));
+            window.click("cancel-review", cx);
+            window.click("ask", cx);
+            assert_eq!(window.find(PREVIEW).checked(), Some(false));
+            window.press("escape", cx);
+            assert_eq!(std::fs::read(&config).unwrap(), saved);
+            window.click("providers", cx);
+            window.click("reload", cx);
+            window.click(DEFAULT, cx);
+            window.click("save-profile", cx);
+            window.click(("profile", 0usize), cx);
+            window.click(DEFAULT, cx);
+            window.click("save-profile", cx);
+            window.click("reload", cx);
+            let profiles = ProviderProfiles::load(&config).unwrap();
+            assert_eq!(profiles.profile("remote").include_scan_details, Some(true));
+            assert_eq!(profiles.profile("desk").include_scan_details, Some(false));
+            assert_eq!(window.find(DEFAULT).checked(), Some(false));
+            window.click("inspect", cx);
+            window.click("ask", cx);
+            assert_eq!(window.find(PREVIEW).checked(), Some(false));
+            window.click("review-json", cx);
+            assert!(!shows_score(window));
             assert!(!view.read(cx).providers.busy);
         })
         .unwrap();
