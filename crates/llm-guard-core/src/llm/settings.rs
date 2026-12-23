@@ -15,6 +15,8 @@ pub struct LlmSettings {
     pub max_retries: u32,
     /// Whether this profile shares scan metadata alongside the masked excerpt.
     pub include_scan_details: bool,
+    /// Character limit applied after masking and to edits in the preview.
+    pub max_excerpt_chars: usize,
     pub api_version: Option<String>,
 }
 
@@ -102,6 +104,7 @@ impl LlmSettings {
             timeout_secs,
             max_retries,
             include_scan_details: Self::DEFAULT_INCLUDE_SCAN_DETAILS,
+            max_excerpt_chars: super::MAX_PROVIDER_EXCERPT_CHARS,
             api_version,
         })
     }

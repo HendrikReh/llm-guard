@@ -20,11 +20,12 @@ The sun or moon in the toolbar changes the whole app. Inspector follows your OS 
 
 1. Open **Providers**. Choose a preset under **New profile**, or select a saved name to edit it. Use distinct names for different models on the same server.
 2. Check the provider ID, model and base URL. Use the model ID your server actually lists. For authentication, enter the **name** of a variable available to the app in **API key variable**, or enter a literal key in **API key**. Leave both blank for a server without authentication.
-3. Set **Include scan details by default** for this profile. Turn it off to keep the score, risk level and match metadata local. This setting also applies to the CLI. The offline **Noop** preset has no sharing switch.
-4. Choose **Validate** to check local settings without making a network request. **Save & use** writes the profile and selects it. **Unset default** keeps the saved profiles. **Reload** discards unsaved form edits and reads changes made in a text editor. **Delete** needs a second click.
-5. Return to **Inspect** and scan your prompt. Hover over **Local scanner** or **Send masked excerpt** to check the active profile’s default.
+3. Enter a positive whole number in **Masked excerpt limit**. Inspector masks the prompt first, then takes up to that many characters from the start. Clear the field to restore the default of 800.
+4. Turn off **Include scan details by default** to keep the score, risk level and match metadata local. The CLI uses both settings. The offline **Noop** preset hides both controls.
+5. Choose **Validate** to check local settings without making a network request. **Save & use** writes the profile and selects it. **Unset default** keeps the saved profiles. **Reload** discards unsaved form edits and reads changes made in a text editor. **Delete** needs a second click.
+6. Return to **Inspect** and scan your prompt. Hover over **Local scanner** or **Send masked excerpt** to check the active profile’s limit and sharing default.
 
-![Provider editor with Include scan details by default turned off](inspector-providers.png)
+![Provider editor with a 256-character masked excerpt limit and scan details turned off](inspector-providers.png)
 
 ## Review a request before sending
 
@@ -34,11 +35,11 @@ Choose **Send masked excerpt** to open a local preview. Check the profile, model
 
 | Tab | What to check |
 | --- | --- |
-| **Masked excerpt** | Edit the text for this request only. Inspector starts with the first 800 characters of the masked prompt or the full prompt if shorter. **Restore** brings back that initial excerpt. |
+| **Masked excerpt** | The counter shows the current length and the saved profile limit. A shorter prompt can appear in full. Edit the text for this request only. **Restore** brings back the initial, length-limited excerpt. |
 | **Scan details** | The original risk score, risk band and up to eight matches with rule IDs, byte ranges and weights. The tab says **Local only** when these are excluded. |
 | **Request JSON** | The complete, read-only body updates as you edit the excerpt or toggle scan details. Authentication header values stay hidden. |
 
-For example, replace a customer name with `[customer]`, then open **Request JSON** to check the replacement. If an edit introduces a recognized secret, choose **Apply masking** or remove the sensitive text before confirming. Shorten edits over 800 characters to continue. Inspector never silently cuts an edit short. [Masking can miss secrets](SECURITY.md).
+For example, replace a customer name with `[customer]`, then open **Request JSON** to check the replacement. If an edit introduces a recognized secret, choose **Apply masking** or remove the sensitive text before confirming. If the draft exceeds the profile limit before or after masking, Inspector hides the outdated JSON and disables sending until you shorten the text. [Masking can miss secrets](SECURITY.md).
 
 **Cancel** or **Escape** discards your edits. Your original prompt and scan history stay unchanged. To update the findings, edit the main prompt and scan again.
 
@@ -53,7 +54,9 @@ cargo run --locked --manifest-path inspector/Cargo.toml -- --providers-config "$
 llm-guard-cli --providers-config "$HOME/.config/llm-guard/llm_providers.yaml" health --provider desk --dry-run
 ```
 
-Set `include_scan_details` to `true` or `false` under each profile. Omitting it keeps the original default of `true`. In this example, `desk` includes the scan metadata and `cloud` keeps it local. Profiles can have different defaults even if they use the same provider.
+Set `max_excerpt_chars` to a positive integer under each profile, or omit the key for 800. The limit counts Unicode scalar values in the masked text. The scanner still scores the full prompt. The separate `include_scan_details` setting defaults to `true`.
+
+Here, `desk` allows 1,600 characters and includes the scan metadata. `cloud` allows 256 characters and keeps the metadata local. Two profiles for the same provider can also use different limits.
 
 ```yaml
 default_provider: desk
@@ -64,11 +67,13 @@ providers:
     endpoint: http://127.0.0.1:11434/v1
     timeout_secs: 60
     max_retries: 1
+    max_excerpt_chars: 1600
     include_scan_details: true
   - name: cloud
     provider: openrouter
     model: openai/gpt-4o-mini
     api_key_env: OPENROUTER_API_KEY
+    max_excerpt_chars: 256
     include_scan_details: false
 ```
 

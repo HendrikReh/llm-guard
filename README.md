@@ -98,7 +98,7 @@ cargo run --locked --manifest-path inspector/Cargo.toml
 
 Click a finding to select its text, edit the prompt and choose **Compare** after rescanning. The sun and moon switch between light and dark themes. **Providers** manages the same [YAML profiles](llm_providers.example.yaml) as the CLI. Local scans run independently of optional model requests.
 
-In **Providers**, set **Include scan details by default** for each profile and choose **Save & use**. The CLI reads the same `include_scan_details` setting. It defaults to `true`.
+In **Providers**, set the **Masked excerpt limit** and **Include scan details by default** for each profile, then choose **Save & use**. The CLI reads the same [YAML settings](docs/INSPECTOR.md#configure-the-same-profiles-in-yaml). The defaults are `max_excerpt_chars: 800` and `include_scan_details: true`.
 
 Choose **Send masked excerpt** to [review the request](docs/INSPECTOR.md#review-a-request-before-sending). Edit the **Masked excerpt** or change **Include scan details** for this request only. **Request JSON** updates immediately. Only **Confirm & send** contacts the provider. Press **Escape** to cancel.
 

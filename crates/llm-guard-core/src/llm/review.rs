@@ -2,7 +2,7 @@
 //! retains is the masked excerpt. A short prompt can fit in full.
 use super::{
     gemini, openai, profiles, rig_adapter, GeminiClient, LlmSettings, OpenAiClient, ProviderKind,
-    MAX_PROVIDER_EXCERPT_CHARS, MAX_PROVIDER_FINDINGS,
+    MAX_PROVIDER_FINDINGS,
 };
 use crate::scanner::{LlmVerdict, RiskBand, ScanReport, Span};
 use anyhow::{bail, ensure, Context, Result};
@@ -27,13 +27,33 @@ pub struct ReviewData {
     pub truncated: bool,
 }
 
-impl ReviewData {
-    pub(super) fn new(input: &str, report: &ScanReport) -> Self {
+/// Keep both disclosure settings together across adapters and preview edits.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ReviewOptions {
+    max_excerpt_chars: usize,
+    include_scan_details: bool,
+}
+
+impl LlmSettings {
+    pub(super) fn review_options(&self) -> ReviewOptions {
+        ReviewOptions {
+            max_excerpt_chars: self.max_excerpt_chars,
+            include_scan_details: self.include_scan_details,
+        }
+    }
+}
+
+impl ReviewOptions {
+    pub(super) fn scan_context(self, input: &str, report: &ScanReport) -> String {
+        self.data(input, report).json(self.include_scan_details)
+    }
+
+    pub(super) fn data(self, input: &str, report: &ScanReport) -> ReviewData {
         // Mask before truncating so a secret crossing the cut is masked in full.
         let masked = crate::privacy::mask_sensitive(input);
         let mut chars = masked.chars();
-        let input_excerpt = chars.by_ref().take(MAX_PROVIDER_EXCERPT_CHARS).collect();
-        Self {
+        let input_excerpt = chars.by_ref().take(self.max_excerpt_chars).collect();
+        ReviewData {
             input_excerpt,
             truncated: chars.next().is_some(),
             score: report.risk_score,
@@ -50,8 +70,10 @@ impl ReviewData {
                 .collect(),
         }
     }
+}
 
-    pub(super) fn json(&self, include_scan_details: bool) -> String {
+impl ReviewData {
+    fn json(&self, include_scan_details: bool) -> String {
         if include_scan_details {
             serde_json::json!(self).to_string()
         } else {
@@ -82,7 +104,7 @@ impl ReviewFormat {
 /// do not derive Debug or expose request headers containing credentials.
 pub struct PreparedReview {
     data: ReviewData,
-    include_scan_details: bool,
+    options: ReviewOptions,
     model: String,
     body: String,
     http: Client,
@@ -105,7 +127,7 @@ impl PreparedReview {
         if kind == ProviderKind::Noop {
             return Ok(None);
         }
-        let data = ReviewData::new(input, report);
+        let data = settings.review_options().data(input, report);
         let request = match kind {
             ProviderKind::OpenRouter
             | ProviderKind::Ollama
@@ -124,13 +146,13 @@ impl PreparedReview {
         http: Client,
         request: RequestBuilder,
         max_retries: u32,
-        include_scan_details: bool,
+        options: ReviewOptions,
     ) -> Result<Self> {
-        let body = format.encode(&model, &data, include_scan_details)?;
+        let body = format.encode(&model, &data, options.include_scan_details)?;
         let request = request.header(CONTENT_TYPE, "application/json").build()?;
         Ok(Self {
             data,
-            include_scan_details,
+            options,
             model,
             body,
             http,
@@ -142,24 +164,31 @@ impl PreparedReview {
 
     /// Edit only the excerpt, retaining the current choice about sharing scan details.
     pub fn set_excerpt(&mut self, text: &str) -> Result<()> {
-        self.set_content(text, self.include_scan_details)
+        self.set_content(text, self.options.include_scan_details)
     }
 
     /// Update the excerpt and disclosure choice together. The original scan stays
     /// available locally even when it is excluded from the serialized body.
     pub fn set_content(&mut self, text: &str, include_scan_details: bool) -> Result<()> {
-        let limit = MAX_PROVIDER_EXCERPT_CHARS;
+        let limit = self.options.max_excerpt_chars;
+        let unit = if limit == 1 {
+            "character"
+        } else {
+            "characters"
+        };
         ensure!(
             text.chars().nth(limit).is_none(),
-            "Shorten the excerpt to {limit} characters."
+            "Shorten the excerpt to {limit} {unit}."
         );
         let masked = crate::privacy::mask_sensitive(text);
         // A non-ASCII secret expands to one asterisk per byte when masked.
         ensure!(
             masked.chars().nth(limit).is_none(),
-            "Shorten the excerpt to {limit} characters after masking."
+            "Shorten the excerpt to {limit} {unit} after masking."
         );
-        if self.data.input_excerpt != masked || self.include_scan_details != include_scan_details {
+        if self.data.input_excerpt != masked
+            || self.options.include_scan_details != include_scan_details
+        {
             let data = ReviewData {
                 input_excerpt: masked.into_owned(),
                 ..self.data.clone()
@@ -168,13 +197,17 @@ impl PreparedReview {
                 .format
                 .encode(&self.model, &data, include_scan_details)?;
             self.data = data;
-            self.include_scan_details = include_scan_details;
+            self.options.include_scan_details = include_scan_details;
         }
         Ok(())
     }
 
     pub fn includes_scan_details(&self) -> bool {
-        self.include_scan_details
+        self.options.include_scan_details
+    }
+
+    pub fn max_excerpt_chars(&self) -> usize {
+        self.options.max_excerpt_chars
     }
 
     /// Local review data, including any details excluded from `body()`.
@@ -254,6 +287,7 @@ impl PreparedReview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::llm::MAX_PROVIDER_EXCERPT_CHARS;
     use crate::scanner::{Finding, ScoreBreakdown};
     use httpmock::prelude::*;
     use serde_json::json;
@@ -271,6 +305,7 @@ mod tests {
             timeout_secs: Some(5),
             max_retries: 0,
             include_scan_details: true,
+            max_excerpt_chars: MAX_PROVIDER_EXCERPT_CHARS,
         }
     }
 
@@ -313,6 +348,39 @@ mod tests {
             .is_err());
         assert_eq!(review.data().input_excerpt, limit);
         assert_eq!(review.body(), previous);
+    }
+
+    #[test]
+    fn profile_limit_counts_characters_after_masking_and_survives_edits() {
+        let mut config = settings("ollama", "http://localhost".into());
+        config.max_excerpt_chars = 12;
+        // The cutoff falls before the domain. Mask the complete address first.
+        let mut review = PreparedReview::prepare(&config, "🦀 alice.work@example.org", &report())
+            .unwrap()
+            .unwrap();
+        assert_eq!(review.max_excerpt_chars(), 12);
+        assert_eq!(review.data().input_excerpt, "🦀 **********");
+        assert!(review.data().truncated);
+        assert!(!review.body().contains("alice"));
+        assert!(!review.body().contains("max_excerpt_chars"));
+        let exact = "🦀".repeat(12);
+        review.set_content(&exact, false).unwrap();
+        let approved = review.body().to_owned();
+        assert!(review.set_content(&format!("{exact}x"), true).is_err());
+        assert!(review.set_excerpt("password='é'").is_err());
+        assert_eq!(review.body(), approved);
+        assert!(!review.includes_scan_details());
+        assert_eq!(review.data().input_excerpt, exact);
+
+        config.max_excerpt_chars = 1024;
+        let long = "界".repeat(1024);
+        let mut review = PreparedReview::prepare(&config, &long, &report())
+            .unwrap()
+            .unwrap();
+        assert!(!review.data().truncated);
+        assert_eq!(review.data().input_excerpt, long);
+        review.set_excerpt(&"🦀".repeat(1024)).unwrap();
+        assert!(review.set_excerpt(&"x".repeat(1025)).is_err());
     }
 
     #[test]
@@ -500,7 +568,18 @@ mod tests {
                 _ => json!({"id":"1","model":"review-model","created":1,"object":"chat.completion",
                     "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":answer}}]}),
             };
-            for review in [expected, review] {
+            private.max_excerpt_chars = 15;
+            let limited = PreparedReview::prepare(&private, "preview excerptOUTSIDE", &report())
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                limited.data().input_excerpt,
+                "preview excerpt",
+                "{provider}"
+            );
+            assert!(!limited.body().contains("OUTSIDE"));
+            assert!(!limited.body().contains("top_findings"));
+            for review in [expected, review, limited] {
                 let mock = server.mock(|when, then| {
                     let key = if auth == "authorization" {
                         format!("Bearer {}", config.api_key)
@@ -525,7 +604,7 @@ mod tests {
                 assert_eq!(result.label, "safe");
                 mock.assert_hits(1);
             }
-            // CLI clients (including the Rig SDK paths) must honor the same opt-out.
+            // CLI clients (including Rig) must honor both disclosure settings.
             let cli = server.mock(|when, then| {
                 when.method(POST)
                     .body_contains("private excerpt")
@@ -533,7 +612,7 @@ mod tests {
                         let body =
                             String::from_utf8_lossy(request.body.as_deref().unwrap_or_default());
                         body.contains("input_excerpt")
-                            && !["score", "risk_band", "top_findings", "CODE_TEST"]
+                            && !["OUTSIDE", "score", "risk_band", "top_findings", "CODE_TEST"]
                                 .iter()
                                 .any(|key| body.contains(key))
                     });
@@ -541,7 +620,7 @@ mod tests {
             });
             let client = crate::llm::build_client(&private).unwrap();
             client
-                .enrich("private excerpt", &report())
+                .enrich("private excerptOUTSIDE", &report())
                 .await
                 .unwrap_or_else(|e| panic!("CLI {provider} {e:?}"));
             cli.assert_hits(1);

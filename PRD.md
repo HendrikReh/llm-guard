@@ -500,7 +500,7 @@ Return JSON with keys: label, rationale, mitigation.
 
 - **No persistent logging:** Raw inputs not stored unless --debug flag enabled
 - **Excerpt redaction:** Email addresses, API keys, tokens redacted in excerpts
-- **LLM truncation:** Snippets truncated to 800 chars before external API calls
+- Mask prompts before applying each provider profile’s excerpt limit. Default to 800 characters.
 - **Bounded inputs:** Enforce streaming reads with a 1 MB default guardrail (CLI/env configurable) to prevent unbounded allocation
 - **API key security:** Accept from environment only; never log or expose
 

@@ -14,7 +14,7 @@ pub struct OpenAiClient {
     api_key: String,
     model: String,
     max_retries: u32,
-    include_scan_details: bool,
+    review: super::ReviewOptions,
 }
 
 impl OpenAiClient {
@@ -63,7 +63,7 @@ impl OpenAiClient {
             api_key: settings.api_key.clone(),
             model: model.to_owned(),
             max_retries: settings.max_retries,
-            include_scan_details: settings.include_scan_details,
+            review: settings.review_options(),
         })
     }
 
@@ -79,7 +79,7 @@ impl OpenAiClient {
             self.http.clone(),
             request,
             self.max_retries,
-            self.include_scan_details,
+            self.review,
         )
     }
 }
@@ -106,7 +106,7 @@ pub(super) fn encode(model: &str, context: String) -> Result<String> {
 #[async_trait]
 impl LlmClient for OpenAiClient {
     async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
-        self.prepare(ReviewData::new(input, report))?.send().await
+        self.prepare(self.review.data(input, report))?.send().await
     }
 }
 
@@ -187,6 +187,7 @@ mod tests {
             timeout_secs: Some(5),
             max_retries: 0,
             include_scan_details: true,
+            max_excerpt_chars: crate::llm::MAX_PROVIDER_EXCERPT_CHARS,
             api_version: None,
         }
     }

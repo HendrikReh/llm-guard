@@ -107,7 +107,9 @@ For `scan`, provider selection uses `--provider`, then `LLM_GUARD_PROVIDER`, the
 
 The CLI and desktop app read `llm_providers.yaml` from the working directory. Pass `--providers-config FILE` to select another file. Prefer `api_key_env` to reference a provider-specific secret. `api_key` stores a literal key in plaintext. Local presets ignore `LLM_GUARD_API_KEY` to keep unrelated credentials away from local servers. See the [complete YAML example](../llm_providers.example.yaml).
 
-Set `include_scan_details: false` under a provider profile to omit the score, risk band and findings from model requests. The CLI still sends the masked excerpt and retains the complete local report. Omitting the setting defaults to `true`. Inspector can override the saved value for one request in its preview.
+Set `max_excerpt_chars: 256` under a profile to send at most the first 256 characters after masking. Use a positive integer or omit the key for the default of 800. The CLI still scans the complete local input, subject to `--max-input-bytes`.
+
+Set `include_scan_details: false` to omit the score, risk band and findings from model requests. Omitting this setting defaults to `true`. Inspector can override the saved sharing choice for one request in its preview.
 
 ### Troubleshooting
 

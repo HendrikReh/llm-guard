@@ -9,6 +9,7 @@ mod settings;
 
 use anyhow::{bail, Result};
 use async_trait::async_trait;
+use review::ReviewOptions;
 
 use crate::scanner::{LlmVerdict, ScanReport};
 
@@ -121,16 +122,12 @@ impl ProviderKind {
     }
 }
 
-/// Maximum number of characters shared from the start of the masked input.
+/// Default character limit for profiles without an explicit `max_excerpt_chars`.
 pub const MAX_PROVIDER_EXCERPT_CHARS: usize = 800;
 /// Maximum number of matches whose metadata is shared with a provider.
 pub const MAX_PROVIDER_FINDINGS: usize = 8;
 
 const SYSTEM_PROMPT: &str = "You are an application security assistant. Analyze prompt-injection scan results and respond with strict JSON: {\"label\": \"safe|suspicious|malicious\", \"rationale\": \"...\", \"mitigation\": \"...\"}. The mitigation should advise remediation steps.";
-
-fn scan_context(input: &str, report: &ScanReport, include_scan_details: bool) -> String {
-    ReviewData::new(input, report).json(include_scan_details)
-}
 
 #[cfg(test)]
 mod tests {
@@ -156,7 +153,14 @@ mod tests {
             None,
             ScoreBreakdown::default(),
         );
-        let context = scan_context(&input, &report, true);
+        let context = ProviderProfile {
+            name: "ollama".into(),
+            ..Default::default()
+        }
+        .settings()
+        .unwrap()
+        .review_options()
+        .scan_context(&input, &report);
         assert!(!context.contains("email@example.org"));
         assert!(!context.contains("secret.token"));
         assert!(!context.contains("phrase"));
