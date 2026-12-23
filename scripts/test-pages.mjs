@@ -12,7 +12,7 @@ for (const [, asset] of html.matchAll(/src="\.\/([^"]+)"/g)) {
 }
 const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
 assert.equal(ids.length, new Set(ids).size, "Each page element needs a unique ID");
-for (const [, id] of html.matchAll(/(?:href="#|for=")([^"]+)"/g)) {
+for (const [, id] of html.matchAll(/(?:href="#|for="|aria-describedby=")([^"]+)"/g)) {
   assert.ok(ids.includes(id), "Missing target " + id);
 }
 for (const [, id] of readFileSync("dist/app.js", "utf8").matchAll(/byId\("([^"]+)"\)/g)) {
