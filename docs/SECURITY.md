@@ -11,6 +11,7 @@ A quote, a code sample or a training document can trigger the rules. A harmful p
 | Mode | Data handling |
 | --- | --- |
 | [Browser demo](https://hendrikreh.github.io/llm-guard/) | The site loads the scanner from GitHub Pages. WebAssembly processes up to 4,096 Unicode scalar values locally. The app does not upload or persist prompt text. |
+| Inspector | Local editor and up to five recent scans in memory. **Send masked excerpt** explicitly requests a provider verdict. **Validate** makes no request. |
 | CLI `scan` | The CLI reads UTF-8 input into memory and writes a report to stdout. The default input limit is 1,000,000 bytes. |
 | `scan --tail` | The CLI also keeps the last snapshot in memory to skip repeats. |
 | `--with-llm --provider noop` | Exercises the verdict path without an external request. |
@@ -25,8 +26,8 @@ Avoid sensitive prompts, especially in the browser demo, live requests and logs.
 
 - The CLI embeds the default rules. `--rules-dir` selects a replacement pack. Use trusted files and check the output of `list-rules`. Missing or empty packs fail.
 - Run provider commands only in a trusted working directory. Review `llm_providers.yaml` or pass a known profile file with `--providers-config`. A configured endpoint can receive prompts and credentials.
-- Supply credentials with `LLM_GUARD_API_KEY`. Keep keys out of source control and use separate credentials for each provider.
-- The CLI's live adapters default to a 30-second request timeout. Gemini can retry requests. The Rig adapters do not use `LLM_GUARD_MAX_RETRIES`.
+- Use `api_key_env` to reference a separate environment variable for each provider. A literal `api_key` is stored in plaintext. Keep private configuration out of Git. A local endpoint can forward requests. Use a tool-disabled Hermes instance for untrusted text.
+- The CLI's live adapters default to a 30-second request timeout. Gemini, OpenRouter, Ollama, oMLX and Hermes support retries. Hermes defaults to zero. The Rig adapters do not use `LLM_GUARD_MAX_RETRIES`.
 - A model verdict never changes the heuristic score. A failed live verdict request produces a warning and a local report with a null verdict. If you require a verdict, check the field explicitly.
 
 See [usage](USAGE.md) and [verification](TESTING_GUIDE.md).

@@ -25,7 +25,7 @@ This document summarises the moving pieces that turn raw prompt text into an act
          │ ScoreBreakdown    │
          ▼                   │
 ┌────────────────────────┐   │
-│ Optional LLM verdict   │<──┘ (Rig for OpenAI, Anthropic and Azure. Native client for Gemini)
+│ Optional LLM verdict   │<──┘ (Rig for OpenAI, Anthropic and Azure. HTTP clients for Gemini, OpenRouter, Ollama, oMLX and Hermes)
 └────────┬───────────────┘
          │
          ▼
