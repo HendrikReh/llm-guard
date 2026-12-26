@@ -29,40 +29,8 @@ function resetReport(message) {
   byId("findings").replaceChildren();
 }
 
-// The layer behind the textarea repeats its text, so each mark sits under its match.
-function paintMarks(ranges) {
-  const text = input.value;
-  const nodes = [];
-  let at = 0;
-  for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
-    const from = Math.max(at, start);
-    if (end <= from) continue;
-    const mark = document.createElement("mark");
-    mark.textContent = text.slice(from, end);
-    nodes.push(text.slice(at, from), mark);
-    at = end;
-  }
-  // A trailing newline needs content after it to take up a line.
-  byId("marks").replaceChildren(...nodes, text.slice(at) + "\u200b");
-}
-
-// Forty ticks, as in Inspector. The tall ones start a risk band.
-function paintMeter(score) {
-  const ticks = Array.from({ length: 40 }, (_, index) => {
-    const value = index * 2.5;
-    const tick = document.createElement("i");
-    tick.className = value < 25 ? "low" : value < 60 ? "medium" : "high";
-    tick.classList.toggle("on", value < score || (value === score && score >= 25));
-    tick.classList.toggle("tall", [0, 25, 60].includes(value));
-    tick.style.setProperty("--i", index);
-    return tick;
-  });
-  byId("meter").replaceChildren(...ticks);
-}
-
 function updateInput() {
   revision++;
-  paintMarks([]);
   const length = Array.from(input.value).length;
   byId("count").textContent = limit ? length + " / " + limit : "";
   for (const button of presets) {
@@ -74,7 +42,7 @@ function updateInput() {
   else if (scan) resetReport("Scan the edited prompt to update the report.");
 }
 
-function showFinding(finding, [from, to]) {
+function showFinding(finding, bytes) {
   const [start, end] = finding.span;
   const row = document.createElement("button");
   row.type = "button";
@@ -85,17 +53,10 @@ function showFinding(finding, [from, to]) {
   weight.textContent = "+" + number(finding.weight);
   row.append(finding.rule_id, position, weight);
   row.addEventListener("click", () => {
-    input.focus({ preventScroll: true });
-    input.setSelectionRange(from, to);
-    // The textarea grows with its text, so scroll its container to the match.
-    let at = 0;
-    for (const node of byId("marks").childNodes) {
-      at += node.textContent.length;
-      if (at > from) {
-        (node.nodeType === Node.ELEMENT_NODE ? node : input).scrollIntoView({ block: "nearest" });
-        break;
-      }
-    }
+    // Rust spans count UTF-8 bytes. Textareas use UTF-16 code units.
+    const offset = index => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(0, index)).length;
+    input.focus();
+    input.setSelectionRange(offset(start), offset(end));
   });
   byId("findings").append(row);
 }
@@ -114,13 +75,9 @@ async function analyze() {
     byId("score").textContent = score;
     byId("band").className = risk_band;
     byId("band").textContent = band;
-    paintMeter(risk_score);
-    // Rust spans count UTF-8 bytes. Textareas use UTF-16 code units.
+    byId("marker").style.left = risk_score + "%";
     const bytes = new TextEncoder().encode(text);
-    const offset = index => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(0, index)).length;
-    const ranges = findings.map(({ span }) => span.map(offset));
-    paintMarks(ranges);
-    findings.forEach((finding, index) => showFinding(finding, ranges[index]));
+    for (const finding of findings) showFinding(finding, bytes);
     if (!findings.length) {
       const empty = document.createElement("p");
       empty.textContent = "No bundled rules matched this prompt.";

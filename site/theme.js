@@ -15,7 +15,7 @@
   function apply() {
     const theme = choice ?? (system.matches ? "dark" : "light");
     root.dataset.theme = theme;
-    chrome.content = theme === "dark" ? "#0c4136" : "#8cf0ce";
+    chrome.content = theme === "dark" ? "#0b1014" : "#f6faf9";
     const button = document.getElementById("theme");
     if (button) {
       button.title = theme === "dark" ? "Switch to light theme" : "Switch to dark theme";
