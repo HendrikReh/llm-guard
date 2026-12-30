@@ -1619,6 +1619,7 @@ dependencies = [
  "httpmock",
  "insta",
  "json5",
+ "llm-guard-credentials",
  "once_cell",
  "proptest",
  "regex",
@@ -1631,6 +1632,14 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "llm-guard-credentials"
+version = "0.10.0"
+dependencies = [
+ "security-framework",
+ "thiserror 1.0.69",
 ]
 
 [[package]]

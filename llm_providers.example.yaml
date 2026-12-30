@@ -39,6 +39,9 @@ providers:
   - name: openai
     model: gpt-4o-mini
     api_key_env: OPENAI_API_KEY
+    # Alternatively, remove api_key_env and use an existing macOS generic
+    # password with service llm-guard:https://api.openai.com/v1
+    # keychain_account: work
   - name: anthropic
     model: claude-haiku-4-5
     api_key_env: ANTHROPIC_API_KEY

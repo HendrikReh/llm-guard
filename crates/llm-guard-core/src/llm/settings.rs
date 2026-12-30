@@ -58,20 +58,51 @@ impl LlmSettings {
     /// * `LLM_GUARD_API_KEY`  — API key/token (optional for local servers).
     /// * `LLM_GUARD_ENDPOINT` — Optional custom endpoint/base URL.
     pub fn from_env() -> Result<Self> {
-        let mut vars: HashMap<_, _> = std::env::vars()
-            .filter(|(k, _)| k.starts_with("LLM_GUARD_"))
-            .collect();
-        if let Some(name) = vars.get(Self::PROVIDER_ENV) {
-            if super::ProviderKind::from_provider(name.trim()).is_ok_and(|kind| kind.key_optional())
-            {
-                vars.remove(Self::API_KEY_ENV);
+        let mut vars = Self::environment();
+        if vars.get(Self::PROVIDER_ENV).is_some_and(|name| {
+            super::ProviderKind::from_provider(name.trim()).is_ok_and(|kind| !kind.key_optional())
+        }) {
+            if let Ok(value) = std::env::var(Self::API_KEY_ENV) {
+                vars.insert(Self::API_KEY_ENV.into(), value);
             }
         }
         Self::from_map(vars)
     }
 
+    // No blanket environment snapshot. Read credentials only after selection.
+    pub(super) fn environment() -> HashMap<String, String> {
+        [
+            Self::PROVIDER_ENV,
+            Self::ENDPOINT_ENV,
+            Self::MODEL_ENV,
+            Self::DEPLOYMENT_ENV,
+            Self::PROJECT_ENV,
+            Self::WORKSPACE_ENV,
+            Self::TIMEOUT_ENV,
+            Self::RETRIES_ENV,
+            Self::API_VERSION_ENV,
+        ]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok().map(|value| (name.into(), value)))
+        .collect()
+    }
+
     pub(super) fn from_map(vars: HashMap<String, String>) -> Result<Self> {
-        Self::from_map_with_policy(vars, None)
+        Self::from_map_with_policy(vars, None)?.require_credential()
+    }
+
+    pub(super) fn require_credential(self) -> Result<Self> {
+        anyhow::ensure!(
+            !self.api_key.is_empty() || self.provider_kind()?.key_optional(),
+            "set {} or configure an API key for {}",
+            Self::API_KEY_ENV,
+            self.provider
+        );
+        anyhow::ensure!(
+            !self.api_key.contains(char::is_control),
+            "invalid credential"
+        );
+        Ok(self)
     }
 
     pub(super) fn from_map_with_policy(
@@ -92,12 +123,6 @@ impl LlmSettings {
             .context("select a provider with LLM_GUARD_PROVIDER")?;
         let api_key = get_trimmed(Self::API_KEY_ENV).unwrap_or_default();
         let kind = super::ProviderKind::from_provider(&provider)?;
-        if api_key.is_empty() && !kind.key_optional() {
-            anyhow::bail!(
-                "set {} or configure an API key for {provider}",
-                Self::API_KEY_ENV
-            );
-        }
         let endpoint = get_trimmed(Self::ENDPOINT_ENV);
         let model = get_trimmed(Self::MODEL_ENV);
         let deployment = get_trimmed(Self::DEPLOYMENT_ENV);

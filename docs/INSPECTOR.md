@@ -58,7 +58,7 @@ The sun or moon in the toolbar changes the whole app. Inspector follows your OS 
 ## Set up a provider
 
 1. Open **Providers**. Choose a preset under **New profile**, or select a saved name to edit it. Use distinct names for different models on the same server.
-2. Check the provider ID, model and base URL. Use the model ID your server actually lists. For authentication, enter the **name** of a variable available to the app in **API key variable**, or enter a literal key in **API key**. Leave both blank for a server without authentication.
+2. Check the provider ID, model and base URL. Use the model ID your server actually lists. In source builds, enter the account for an existing generic password in **Keychain account**. Clear any preset **API key variable** first. For automation, use just the variable name instead. Leave both blank for a server without authentication.
 3. Enter a positive whole number in **Masked excerpt limit**. Inspector masks the prompt first, then takes up to that many characters from the start. Clear the field to restore the default of 800.
 4. Set **Max findings** to the number of highest-weight matches you want to share. Use zero for the score and risk band alone. Clear the field to restore eight. The local report keeps every finding.
 5. Turn off **Include scan details by default** to keep the score, risk level and match metadata local. The saved limit still applies if you include details for one request. The offline **Noop** preset hides the sharing controls.
@@ -149,7 +149,11 @@ Ollama, oMLX, Hermes and OpenRouter use Chat Completions. Supply a server root, 
 
 ## Credentials and private data
 
-- Prefer `api_key_env`. Only the variable name is stored. The app uses that exact variable and ignores generic CLI overrides. See the [CLI precedence rules](USAGE.md#optional-providers).
-- A literal `api_key` is masked on screen and **stored as plaintext**. Keep the file private and out of Git. The app writes a private temporary file and replaces the target atomically. Saving normalizes YAML and removes comments. A changed configuration must be reloaded before saving.
+Current source builds read existing macOS Keychain generic passwords. The service name is `llm-guard:` followed by the exact provider base URL with trailing slashes removed. Use the provider default when no base is set. For example, an OpenAI profile with the default base and `keychain_account: work` looks up service `llm-guard:https://api.openai.com/v1` and account `work`. Put only the account name in the form. Never paste the credential into a reference field.
+
+- Saving or reloading a reference does not access the item. **Validate** and opening a provider preview can trigger macOS authorization. Cancelled or denied access and missing items stop the review. No fallback key is tried.
+- Use `api_key_env` for a variable available to the app. A Finder launch may have a different environment from a terminal. See [CLI setup](USAGE.md#configuration).
+- The released v0.10.0 form and screenshot show a plaintext key field. Source builds retain read compatibility and refuse to rewrite a collection containing literal `api_key` values. Replace those values with references before saving. Saving normalizes YAML, drops comments and atomically replaces the file. Reload after external edits.
+
 - Use only a trusted configuration file and check the destination. A gateway on localhost may call another provider or run agent tools. Keep agent tools disabled when handling untrusted text. The Inspector cannot enforce server policy.
 - Scans run locally and revision history stays in memory. Clear the excerpt and leave **Include scan details** on to share just the scan metadata. If you also turn it off, Inspector disables confirmation until you provide text or include the details again.

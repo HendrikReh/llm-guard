@@ -117,7 +117,7 @@ With no selection, `health --dry-run` validates all saved profiles and a live he
 
 ### Configuration
 
-For both commands, selection uses `--provider`, then `LLM_GUARD_PROVIDER`, then the YAML `default_provider`. A scan with `--with-llm` requires a selection, even with an API key present. Model and endpoint flags override environment values, which override profile settings. The `llm` section of an explicit `--config` file fills unset environment options. Profile credentials take precedence over a generic key. Only an explicit `--with-llm` requests a verdict.
+For both commands, selection uses `--provider`, then `LLM_GUARD_PROVIDER`, then the YAML `default_provider`. A scan with `--with-llm` requires a selection, even with an API key present. Model and endpoint flags override environment values, which override profile settings. A credential selected by a profile is bound to its configured or default endpoint. A different endpoint override fails before lookup. The `llm` section of an explicit `--config` file fills unset environment options. Profile credentials take precedence over a generic key. Only an explicit `--with-llm` requests a verdict.
 
 | Environment variable | CLI option or use |
 | --- | --- |
@@ -135,7 +135,16 @@ Source builds require HTTPS for remote providers. Loopback HTTP works without an
 
 All provider requests reject redirects and limit responses to 1 MiB, including chunked replies. Each attempt defaults to 30 seconds. Only connection failures, timeouts before a response, HTTP 429 and server errors can trigger retries. Set `max_retries: 0` for operations with side effects. An optional review failure leaves the local report available.
 
-Prefer `api_key_env` to reference a provider-specific secret. `api_key` stores a literal key in plaintext. Local presets ignore `LLM_GUARD_API_KEY` to keep unrelated credentials away from local servers. See the [complete YAML example](../llm_providers.example.yaml).
+For automation use `api_key_env` with the name of a provider-specific environment variable. For local interactive use set `keychain_account` to an existing [Keychain account](INSPECTOR.md#credentials-and-private-data). Choose only one source. Even `health --dry-run` can ask for Keychain access. A local scan without `--with-llm` and the offline provider skip lookups. The following example uses service `llm-guard:https://api.openai.com/v1` and account `work`.
+
+```yaml
+providers:
+  - name: work-review
+    provider: openai
+    keychain_account: work
+```
+
+Local presets ignore `LLM_GUARD_API_KEY` to keep unrelated credentials away from local servers. See the [complete YAML example](../llm_providers.example.yaml).
 
 Set `max_excerpt_chars: 256` under a profile to send at most the first 256 characters after masking. Use a positive integer or omit the key for the default of 800. The CLI still scans the complete local input, subject to `--max-input-bytes`.
 

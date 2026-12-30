@@ -4323,6 +4323,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "json5",
+ "llm-guard-credentials",
  "once_cell",
  "regex",
  "reqwest 0.11.27",
@@ -4334,6 +4335,14 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "llm-guard-credentials"
+version = "0.10.0"
+dependencies = [
+ "security-framework",
+ "thiserror 1.0.69",
 ]
 
 [[package]]

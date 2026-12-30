@@ -651,10 +651,11 @@ async fn scan_input(
         let env_provider = env::var("LLM_GUARD_PROVIDER").ok();
         let name = selected_provider(provider, env_provider.as_deref(), provider_profiles)
             .context("select a provider with --provider, LLM_GUARD_PROVIDER or default_provider")?;
-        let mut settings = provider_profiles.select(name)?.cli_settings()?;
+        let mut settings = provider_profiles
+            .select(name)?
+            .cli_settings_for_endpoint(endpoint)?;
         for (target, value) in [
             (&mut settings.model, model),
-            (&mut settings.endpoint, endpoint),
             (&mut settings.deployment, deployment),
             (&mut settings.project, project),
             (&mut settings.workspace, workspace),

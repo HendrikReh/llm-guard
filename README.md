@@ -135,7 +135,7 @@ cargo run --locked --manifest-path inspector/Cargo.toml
 
 ## Optional model verdicts
 
-Inspector and the CLI support Gemini, Anthropic, OpenAI, OpenRouter, Ollama, oMLX, Hermes and Azure OpenAI. In **Providers**, select a profile, adjust the settings below and choose **Save & use**. You can also edit the [same fields in YAML](docs/INSPECTOR.md#configure-the-same-profiles-in-yaml).
+Inspector and the CLI support Gemini, Anthropic, OpenAI, OpenRouter, Ollama, oMLX, Hermes and Azure OpenAI. Source builds support [read-only macOS Keychain references](docs/INSPECTOR.md#credentials-and-private-data) and environment variable names. In **Providers**, select a profile, adjust the settings below and choose **Save & use**. You can also edit the [same fields in YAML](docs/INSPECTOR.md#configure-the-same-profiles-in-yaml).
 
 | Inspector setting | YAML key | Default | What the provider receives |
 | --- | --- | --- | --- |

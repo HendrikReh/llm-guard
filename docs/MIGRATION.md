@@ -4,6 +4,8 @@ Provider selection is implemented in the development branch. Pass `--providers-c
 
 Source builds limit all adapters to two retries, including Rig-backed requests. Explicitly set zero to disable retries. Public HTTP and HTTP hostnames other than `localhost` now fail. See [transport configuration](USAGE.md#configuration). Rust struct literals need `allow_private_http: None` on profiles and `private_http_endpoint: None` on settings unless you authorize a specific private address.
 
+The source CLI and Inspector now read `keychain_account` and `api_key_env` references. Use [the Keychain setup guide](INSPECTOR.md#credentials-and-private-data). Rust profile literals need `keychain_account: None` unless using Keychain. Legacy plaintext keys remain readable but are omitted from serialization. The profile save operation refuses to write any remaining plaintext credentials. No automatic transfer or rewrite occurs. The migration commands below are still planned.
+
 The table describes the migration design. Current flags remain documented in the [CLI guide](USAGE.md). New configuration commands, schemas and exit behavior below require implementation and verification before use.
 
 ## Transition contracts

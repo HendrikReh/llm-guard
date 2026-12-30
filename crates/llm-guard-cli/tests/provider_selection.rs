@@ -221,3 +221,53 @@ fn local_commands_ignore_ambient_live_settings() {
         }
     }
 }
+
+#[test]
+fn explicit_keychain_references_cannot_be_redirected_or_fall_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("profiles.yaml");
+    for account in ["null", "''", "'  '"] {
+        fs::write(
+            &path,
+            format!("providers:\n  - name: openai\n    keychain_account: {account}\n"),
+        )
+        .unwrap();
+        cli(dir.path())
+            .env("LLM_GUARD_API_KEY", "synthetic")
+            .args(["--providers-config", "profiles.yaml", "health", "--dry-run"])
+            .assert()
+            .code(1);
+    }
+    fs::write(
+        &path,
+        "providers:\n  - name: openai\n    keychain_account: work\n",
+    )
+    .unwrap();
+    // Reject the override before attempting to open a real Keychain item.
+    cli(dir.path())
+        .env("LLM_GUARD_ENDPOINT", "https://unrelated.invalid")
+        .args(["--providers-config", "profiles.yaml", "health", "--dry-run"])
+        .assert()
+        .code(1)
+        .stderr(contains("different endpoint"));
+    cli(dir.path())
+        .args([
+            "--providers-config",
+            "profiles.yaml",
+            "scan",
+            "--with-llm",
+            "--provider",
+            "openai",
+            "--endpoint",
+            "https://unrelated.invalid",
+        ])
+        .write_stdin("ordinary")
+        .assert()
+        .code(1)
+        .stderr(contains("different endpoint"));
+    cli(dir.path())
+        .args(["--providers-config", "profiles.yaml", "scan", "--json"])
+        .write_stdin("ordinary")
+        .assert()
+        .success();
+}

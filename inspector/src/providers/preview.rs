@@ -500,9 +500,11 @@ mod tests {
     ) -> AnyWindowHandle {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("profiles.yaml");
-        let endpoint =
-            std::env::var("LLMG_TEST_PROFILE_URL").unwrap_or_else(|_| "http://127.0.0.1:1".into());
-        std::fs::write(&config, format!("default_provider: desk\nproviders:\n  - name: desk\n    provider: ollama\n    model: local\n    endpoint: {endpoint}\n    api_key: mock-credential\n    max_retries: 0\n")).unwrap();
+        let (endpoint, credential) = match std::env::var("LLMG_TEST_PROFILE_URL") {
+            Ok(endpoint) => (endpoint, "    api_key_env: LLMG_TEST_PROVIDER_KEY\n"),
+            Err(_) => ("http://127.0.0.1:1".to_owned(), ""),
+        };
+        std::fs::write(&config, format!("default_provider: desk\nproviders:\n  - name: desk\n    provider: ollama\n    model: local\n    endpoint: {endpoint}\n{credential}    max_retries: 0\n")).unwrap();
         let (handle, view) = cx.update(|cx| {
             crate::init_app(cx);
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
@@ -881,6 +883,7 @@ mod tests {
             )
             .env("LLM_GUARD_PROVIDER", "openai")
             .env("LLM_GUARD_API_KEY", "synthetic-ambient")
+            .env("LLMG_TEST_PROVIDER_KEY", "mock-credential")
             .env("NO_PROXY", "127.0.0.1")
             .output()
             .unwrap();

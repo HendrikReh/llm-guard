@@ -67,7 +67,7 @@ const LABELS: [&str; 12] = [
     "Model",
     "Base URL",
     "API key variable",
-    "API key (plaintext in YAML)",
+    "Keychain account",
     "Timeout (seconds)",
     "Max retries",
     "Deployment",
@@ -83,6 +83,7 @@ struct Form {
     max_findings: Entity<InputState>,
     include_scan_details: Option<bool>,
     allow_private_http: Option<bool>,
+    legacy_key: bool,
 }
 
 impl Form {
@@ -98,7 +99,7 @@ impl Form {
             profile.model.clone(),
             profile.endpoint.clone(),
             profile.api_key_env.clone(),
-            profile.api_key.clone(),
+            profile.keychain_account.clone(),
             profile.timeout_secs.map(|n| n.to_string()),
             profile.max_retries.map(|n| n.to_string()),
             profile.deployment.clone(),
@@ -114,14 +115,13 @@ impl Form {
                     2 => "Server model ID",
                     3 => "Provider default",
                     4 => "Environment variable",
-                    5 => "Optional",
+                    5 => "Existing account",
                     6 => "30",
                     7 => "0 for Hermes, 2 otherwise",
                     _ => "",
                 };
                 cx.new(|cx| {
                     InputState::new(window, cx)
-                        .masked(i == 5)
                         .placeholder(placeholder)
                         .default_value(value.unwrap_or_default())
                 })
@@ -141,6 +141,7 @@ impl Form {
             max_findings: limit_input(profile.max_findings, MAX_PROVIDER_FINDINGS),
             include_scan_details: profile.include_scan_details,
             allow_private_http: profile.allow_private_http,
+            legacy_key: profile.api_key.is_some(),
         }
     }
 
@@ -168,7 +169,8 @@ impl Form {
             model: value(2),
             endpoint: value(3),
             api_key_env: value(4),
-            api_key: value(5),
+            keychain_account: value(5),
+            api_key: None,
             timeout_secs: value(6)
                 .map(|v| v.parse())
                 .transpose()
@@ -188,6 +190,10 @@ impl Form {
             include_scan_details: self.include_scan_details,
             allow_private_http: self.allow_private_http,
         };
+        anyhow::ensure!(
+            !self.legacy_key || profile.api_key_env.is_some() || profile.keychain_account.is_some(),
+            "Replace the legacy plaintext key with a credential reference before saving."
+        );
         profile.validate()?;
         Ok(profile)
     }
@@ -525,7 +531,7 @@ impl Inspector {
             .child(heading)
             .child(state.form.controls(cx))
             .child(div().text_sm().text_color(theme.muted_foreground)
-                .child("Use a key variable or a literal key, never both. Saving rewrites the YAML file without comments. Only use trusted endpoints."))
+                .child("Use a Keychain account or an environment variable. Keychain service is llm-guard: followed by the base URL without a trailing slash. Saving removes YAML comments."))
             .child(div().text_sm().text_color(theme.muted_foreground)
                 .child("Deployment is for Azure. API version applies to Azure and Anthropic. Retries range from 0 to 2. Hermes defaults to 0."))
             .child(div().text_sm().text_color(theme.warning)
@@ -899,6 +905,36 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn legacy_key_is_neither_displayed_nor_silently_removed(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("providers.yaml");
+        let original = "providers:\n  - name: openai\n    api_key: synthetic-sentinel\n";
+        std::fs::write(&config, original).unwrap();
+        let (handle, view) = cx.update(|cx| {
+            crate::init_app(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Inspector::new(None, config.clone(), window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("providers", cx);
+            assert!(view
+                .read(cx)
+                .providers
+                .form
+                .fields
+                .iter()
+                .all(|field| !field.read(cx).value().contains("synthetic-sentinel")));
+            window.click("save-profile", cx);
+            assert!(view.read(cx).providers.status.contains("legacy plaintext"));
+            assert!(std::fs::read_to_string(&config).unwrap() == original);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn edit_reload_and_delete_named_profiles(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("providers.yaml");
@@ -933,6 +969,24 @@ mod tests {
             assert_eq!(active.model.as_deref(), Some("example/model"));
             assert_eq!(active.timeout_secs, Some(45));
             assert_eq!(active.max_retries, Some(1));
+            // Editing and saving a reference must not look up the item.
+            let fields = view.read(cx).providers.form.fields.clone();
+            fields[5].update(cx, |field, cx| field.set_value("work", window, cx));
+            window.click("save-profile", cx);
+            assert!(view
+                .read(cx)
+                .providers
+                .status
+                .contains("one credential source"));
+            fields[4].update(cx, |field, cx| field.set_value("", window, cx));
+            window.click("save-profile", cx);
+            window.click("reload", cx);
+            let active = view.read(cx).providers.active().unwrap();
+            assert_eq!(active.keychain_account.as_deref(), Some("work"));
+            assert!(active.api_key_env.is_none() && active.api_key.is_none());
+            assert!(std::fs::read_to_string(&config)
+                .unwrap()
+                .contains("keychain_account: work"));
             window.click("deactivate", cx);
             assert!(view.read(cx).providers.active().is_none());
             window.click("delete", cx);

@@ -1,5 +1,6 @@
 use super::{LlmSettings, ProviderKind};
 use anyhow::{bail, ensure, Context, Result};
+use llm_guard_credentials::{CredentialError, CredentialStore, SystemStore};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -15,9 +16,20 @@ pub struct ProviderProfile {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "explicit_value",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub api_key_env: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "explicit_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub keychain_account: Option<String>,
+    /// Read legacy files without ever serializing a credential.
+    #[serde(skip_serializing)]
     pub api_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -109,9 +121,25 @@ impl ProviderProfile {
             "The masked excerpt limit must be at least 1 character."
         );
         ensure!(
-            self.api_key.is_none() || self.api_key_env.is_none(),
-            "choose either api_key_env or api_key"
+            [
+                self.api_key.as_ref(),
+                self.api_key_env.as_ref(),
+                self.keychain_account.as_ref()
+            ]
+            .into_iter()
+            .flatten()
+            .count()
+                <= 1,
+            "choose one credential source, api_key_env or keychain_account"
         );
+        if let Some(account) = &self.keychain_account {
+            ensure!(
+                !account.is_empty()
+                    && account.trim() == account
+                    && !account.contains(char::is_control),
+                "invalid Keychain account"
+            );
+        }
         if let Some(key) = &self.api_key_env {
             ensure!(
                 !key.is_empty() && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'),
@@ -132,37 +160,50 @@ impl ProviderProfile {
         Ok(())
     }
 
-    /// The desktop form always uses the settings it shows. Only a named secret
-    /// variable is read, never an ambient endpoint or a different provider's key.
+    /// The desktop uses only the explicit reference shown in the profile.
     pub fn settings(&self) -> Result<LlmSettings> {
         self.resolve(HashMap::new())
     }
 
-    /// CLI compatibility: allow LLM_GUARD_* overrides without mutating process state.
+    /// Resolve environment overrides for CLI health checks.
     pub fn cli_settings(&self) -> Result<LlmSettings> {
-        self.resolve(
-            env::vars()
-                .filter(|(k, _)| k.starts_with("LLM_GUARD_"))
-                .collect(),
-        )
+        self.cli_settings_for_endpoint(None)
     }
 
-    fn resolve(&self, mut values: HashMap<String, String>) -> Result<LlmSettings> {
+    /// Resolve the final CLI destination before consulting the selected store.
+    pub fn cli_settings_for_endpoint(&self, endpoint: Option<&str>) -> Result<LlmSettings> {
+        let mut values = LlmSettings::environment();
+        if let Some(endpoint) = endpoint {
+            ensure!(!endpoint.trim().is_empty(), "provide a nonempty endpoint");
+            values.insert("LLM_GUARD_ENDPOINT".into(), endpoint.to_owned());
+        }
+        if !self.has_credential()
+            && !ProviderKind::from_provider(self.provider_name())?.key_optional()
+        {
+            if let Ok(key) = env::var("LLM_GUARD_API_KEY") {
+                values.insert("LLM_GUARD_API_KEY".into(), key);
+            }
+        }
+        self.resolve(values)
+    }
+
+    fn has_credential(&self) -> bool {
+        self.api_key_env.is_some() || self.keychain_account.is_some() || self.api_key.is_some()
+    }
+
+    fn resolve(&self, values: HashMap<String, String>) -> Result<LlmSettings> {
+        self.resolve_with(values, &SystemStore)
+    }
+
+    fn resolve_with(
+        &self,
+        mut values: HashMap<String, String>,
+        store: &dyn CredentialStore,
+    ) -> Result<LlmSettings> {
         self.validate()?;
         values.insert("LLM_GUARD_PROVIDER".into(), self.provider_name().into());
         let kind = ProviderKind::from_provider(self.provider_name())?;
-        if kind == ProviderKind::Noop {
-            // An offline profile must never resolve a configured credential.
-            values.remove("LLM_GUARD_API_KEY");
-        } else if let Some(key) = &self.api_key_env {
-            let secret = env::var(key)
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-                .with_context(|| format!("set {key} for profile {}", self.name))?;
-            values.insert("LLM_GUARD_API_KEY".into(), secret);
-        } else if let Some(key) = &self.api_key {
-            values.insert("LLM_GUARD_API_KEY".into(), key.clone());
-        } else if kind.key_optional() {
+        if self.has_credential() || kind.key_optional() {
             values.remove("LLM_GUARD_API_KEY");
         }
         for (field, value) in [
@@ -188,6 +229,37 @@ impl ProviderProfile {
             .filter(|_| self.allow_private_http == Some(true))
             .map(|s| s.trim().to_owned());
         let mut settings = LlmSettings::from_map_with_policy(values, private_http_endpoint)?;
+        if kind != ProviderKind::Noop && self.has_credential() {
+            let approved = self
+                .endpoint
+                .as_deref()
+                .map(str::trim)
+                .or_else(|| kind.default_endpoint());
+            let actual = settings
+                .endpoint
+                .as_deref()
+                .or_else(|| kind.default_endpoint());
+            ensure!(
+                approved == actual,
+                "a profile credential cannot be sent to a different endpoint"
+            );
+            let secret = if let Some(variable) = &self.api_key_env {
+                store
+                    .environment(variable)
+                    .with_context(|| format!("set {variable} for profile {}", self.name))?
+            } else if let Some(account) = &self.keychain_account {
+                let base = actual.context("a Keychain reference requires a provider endpoint")?;
+                store.keychain(base, account)?
+            } else {
+                self.api_key.clone().unwrap_or_default()
+            };
+            let secret = secret.trim();
+            ensure!(
+                !secret.is_empty() && !secret.contains(char::is_control),
+                CredentialError::Invalid
+            );
+            settings.api_key = secret.to_owned();
+        }
         if let Some(include) = self.include_scan_details {
             settings.include_scan_details = include;
         }
@@ -197,7 +269,7 @@ impl ProviderProfile {
         if let Some(limit) = self.max_findings {
             settings.max_findings = limit;
         }
-        Ok(settings)
+        settings.require_credential()
     }
 }
 
@@ -313,6 +385,10 @@ impl ProviderProfiles {
     /// Replace the file atomically with a private temporary file on the same filesystem.
     pub fn save(&self, path: &Path, original: &Self) -> Result<()> {
         self.validate()?;
+        ensure!(
+            self.providers.iter().all(|p| p.api_key.is_none()),
+            "replace legacy plaintext keys with credential references before saving"
+        );
         if path.is_symlink() {
             bail!("choose the actual config file instead of a symlink");
         }
@@ -331,6 +407,9 @@ impl ProviderProfiles {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod credential_tests;
 
 #[cfg(test)]
 mod tests {
@@ -365,7 +444,14 @@ mod tests {
         assert_eq!(settings.project.as_deref(), Some("project"));
         assert_eq!(settings.workspace.as_deref(), Some("workspace"));
         assert_eq!(settings.api_version.as_deref(), Some("2024-02-01"));
+        assert!(original.save(&path, &original).is_err());
+        assert!(!serde_yaml::to_string(&original)
+            .unwrap()
+            .contains("test-key"));
+        assert!(fs::read_to_string(&path).unwrap().contains("test-key"));
         let mut updated = original.clone();
+        updated.providers[0].api_key = None;
+        updated.providers[0].keychain_account = Some("work".into());
         let p = ProviderProfile {
             name: "desk".into(),
             provider: Some("ollama".into()),
