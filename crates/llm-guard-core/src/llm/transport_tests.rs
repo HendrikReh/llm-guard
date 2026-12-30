@@ -1,7 +1,6 @@
 use super::*;
 use crate::{RiskThresholds, ScoreBreakdown};
 use httpmock::prelude::*;
-use std::time::Duration;
 
 fn profile(provider: &str, endpoint: &str) -> ProviderProfile {
     ProviderProfile {
@@ -122,12 +121,11 @@ async fn bounded_chunked_response_without_content_length() {
 #[tokio::test]
 #[ignore = "requires loopback networking"]
 async fn timeout_and_agent_retry_budget() {
-    let server = MockServer::start();
-    let mut timeout = server.mock(|when, then| {
-        when.method(POST);
-        then.status(200).delay(Duration::from_secs(2));
-    });
-    let mut config = profile("hermes", &server.base_url()).settings().unwrap();
+    // A listening socket completes the handshake without a mock worker
+    // having to schedule a delayed reply before the one-second deadline.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let mut config = profile("hermes", &endpoint).settings().unwrap();
     config.timeout_secs = Some(1);
     let error = build_client(&config)
         .unwrap()
@@ -135,8 +133,14 @@ async fn timeout_and_agent_retry_budget() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("timed out"));
-    timeout.assert_hits(1);
-    timeout.delete();
+    listener.set_nonblocking(true).unwrap();
+    let _only_connection = listener.accept().unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    let server = MockServer::start();
+    let mut config = profile("hermes", &server.base_url()).settings().unwrap();
     let failure = server.mock(|when, then| {
         when.method(POST);
         then.status(503);
