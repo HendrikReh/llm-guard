@@ -36,14 +36,9 @@ struct Cli {
     #[arg(long = "config", value_name = "FILE", global = true)]
     config_file: Option<PathBuf>,
 
-    /// Optional provider configuration file containing per-provider credentials.
-    #[arg(
-        long = "providers-config",
-        value_name = "FILE",
-        default_value = "llm_providers.yaml",
-        global = true
-    )]
-    providers_config: PathBuf,
+    /// Select a trusted YAML profile file instead of the user profile store.
+    #[arg(long, value_name = "FILE", global = true)]
+    providers_config: Option<PathBuf>,
 
     /// Maximum number of bytes accepted from stdin/file inputs (defaults to 1_000_000).
     #[arg(long, value_name = "BYTES", global = true)]
@@ -441,7 +436,7 @@ async fn run() -> Result<i32> {
             apply_config_overrides(cli.config_file.as_ref())?;
             let max_input_bytes = resolve_max_input_bytes(cli.max_input_bytes)?;
             let provider_profiles = if with_llm {
-                ProviderProfiles::load(&cli.providers_config)?
+                load_profiles(cli.providers_config.as_deref())?
             } else {
                 ProviderProfiles::default()
             };
@@ -467,10 +462,25 @@ async fn run() -> Result<i32> {
             .await
         }
         Commands::Health { provider, dry_run } => {
-            let provider_profiles = ProviderProfiles::load(&cli.providers_config)?;
+            let provider_profiles = load_profiles(cli.providers_config.as_deref())?;
             run_health(&provider_profiles, provider.as_deref(), !dry_run).await
         }
     }
+}
+
+fn load_profiles(explicit: Option<&Path>) -> Result<ProviderProfiles> {
+    match explicit {
+        Some(path) => ProviderProfiles::load(path),
+        None => ProviderProfiles::load_optional(&ProviderProfiles::user_path()?),
+    }
+}
+
+fn selected_provider<'a>(
+    flag: Option<&'a str>,
+    env: Option<&'a str>,
+    profiles: &'a ProviderProfiles,
+) -> Option<&'a str> {
+    flag.or(env).or(profiles.default_provider.as_deref())
 }
 
 fn apply_config_overrides(config_path: Option<&PathBuf>) -> Result<()> {
@@ -644,11 +654,9 @@ async fn scan_input(
 
     let llm_client: Option<Arc<dyn LlmClient>> = if with_llm {
         let env_provider = env::var("LLM_GUARD_PROVIDER").ok();
-        let name = provider
-            .or(env_provider.as_deref())
-            .or(provider_profiles.default_provider.as_deref())
-            .unwrap_or("openai");
-        let mut settings = provider_profiles.profile(name).cli_settings()?;
+        let name = selected_provider(provider, env_provider.as_deref(), provider_profiles)
+            .context("select a provider with --provider, LLM_GUARD_PROVIDER or default_provider")?;
+        let mut settings = provider_profiles.select(name)?.cli_settings()?;
         for (target, value) in [
             (&mut settings.model, model),
             (&mut settings.endpoint, endpoint),
@@ -791,46 +799,21 @@ async fn run_health(
     provider_filter: Option<&str>,
     perform_call: bool,
 ) -> Result<i32> {
-    let mut targets = if let Some(filter) = provider_filter {
-        if let Some(profile) = profiles.get(filter) {
-            vec![profile.name.clone()]
-        } else {
-            vec![filter.to_string()]
+    let env_provider = env::var("LLM_GUARD_PROVIDER").ok();
+    let mut targets = match selected_provider(provider_filter, env_provider.as_deref(), profiles) {
+        Some(name) => vec![profiles.select(name)?],
+        None if profiles.providers.is_empty() => bail!("no provider selected, supply --provider"),
+        None if perform_call && profiles.providers.len() > 1 => {
+            bail!("select one --provider for a live health check")
         }
-    } else if let Some(name) = &profiles.default_provider {
-        vec![name.clone()]
-    } else if !profiles.providers.is_empty() {
-        profiles.providers.iter().map(|p| p.name.clone()).collect()
-    } else if let Ok(env_provider) = env::var("LLM_GUARD_PROVIDER") {
-        vec![env_provider]
-    } else {
-        bail!("no providers configured; supply --provider or create llm_providers.yaml");
+        None => profiles.providers.clone(),
     };
-
-    targets.sort();
-    targets.dedup();
-
-    if perform_call && targets.len() > 1 && env::var("LLM_GUARD_ENDPOINT").is_ok() {
-        bail!("select one --provider for a live health check with LLM_GUARD_ENDPOINT");
-    }
-
-    if perform_call && targets.len() > 1 && env::var("LLM_GUARD_API_KEY").is_ok() {
-        let uses_shared_key = targets.iter().any(|name| {
-            let profile = profiles.profile(name);
-            profile.api_key_env.is_none()
-                && profile.api_key.is_none()
-                && llm_guard_core::llm::ProviderKind::from_provider(profile.provider_name())
-                    .is_ok_and(|kind| !kind.key_optional())
-        });
-        if uses_shared_key {
-            bail!("select one --provider for a live health check with LLM_GUARD_API_KEY");
-        }
-    }
+    targets.sort_by(|a, b| a.name.cmp(&b.name));
 
     let mut failed = false;
     for provider in targets {
-        println!("Checking provider {provider}...");
-        match check_provider(profiles, &provider, perform_call).await {
+        println!("Checking provider {}...", provider.name);
+        match check_provider(&provider, perform_call).await {
             Ok(()) => println!("  ok"),
             Err(err) => {
                 failed = true;
@@ -843,11 +826,10 @@ async fn run_health(
 }
 
 async fn check_provider(
-    profiles: &ProviderProfiles,
-    provider: &str,
+    provider: &llm_guard_core::llm::ProviderProfile,
     perform_call: bool,
 ) -> Result<()> {
-    let settings = profiles.profile(provider).cli_settings()?;
+    let settings = provider.cli_settings()?;
     let client = build_client(&settings)?;
     if perform_call {
         let report = dummy_report();

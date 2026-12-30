@@ -1,6 +1,8 @@
 # Moving from v0.10.0 to v1.0
 
-This is the migration design. Current flags remain documented in the [CLI guide](USAGE.md). New configuration commands, schemas and exit behavior below require implementation and verification before use.
+Provider selection is implemented in the development branch. Pass `--providers-config ./llm_providers.yaml` for a project file. The CLI no longer assumes OpenAI. Inspector and CLI share the user store by default. Rust callers should use `ProviderProfiles::load_optional` only for first-run user storage, `load` for explicit files and fallible `select` in place of `profile`. Set `LLM_GUARD_PROVIDER` when calling `LlmSettings::from_env`.
+
+The table describes the migration design. Current flags remain documented in the [CLI guide](USAGE.md). New configuration commands, schemas and exit behavior below require implementation and verification before use.
 
 ## Transition contracts
 

@@ -11,7 +11,7 @@ llm-guard-cli --version
 printf '%s' 'What is the weather today?' | llm-guard-cli scan --json
 ```
 
-The example provider file is at `$(brew --prefix)/share/llm-guard-cli/llm_providers.example.yaml`. Copy it to `llm_providers.yaml` in a trusted working directory to customize the [optional providers](#optional-providers). To upgrade, run `brew update` and then `brew upgrade hendrikreh/llm-guard/llm-guard-cli`.
+The example provider file is at `$(brew --prefix)/share/llm-guard-cli/llm_providers.example.yaml`. Copy it to a trusted file and pass `--providers-config ./llm_providers.yaml` to customize the [optional providers](#optional-providers). To upgrade, run `brew update` and then `brew upgrade hendrikreh/llm-guard/llm-guard-cli`.
 
 ## Run the macOS download
 
@@ -94,28 +94,30 @@ esac
 
 ## Optional providers
 
-For a strictly local scan, omit `--with-llm`. The built-in `noop` adapter exercises the verdict path locally. In v0.10.0, profile names take precedence. Check that the selected file and working directory do not redefine `noop` before using these examples.
+For a strictly local scan, omit `--with-llm`. In the current source, `noop` is reserved case-insensitively and ignores credentials. **Released v0.10.0** can redirect that name through a profile. Check your selected file and working directory before running its examples.
+
+Source builds of Inspector and the CLI share `~/Library/Application Support/llm-guard/llm_providers.yaml` on macOS. Project files require an explicit path. This replaces the user collection for the command. A missing, blank, malformed or empty explicit collection fails before any provider request. Plain local CLI scans do not load provider files.
 
 ```sh
 llm-guard-cli health --provider noop --dry-run
 llm-guard-cli scan --file examples/prompt_safe.txt --with-llm --provider noop --json
 ```
 
-For live calls, specify a configured profile name or a provider ID. Supported providers are `openai`, `anthropic`, `gemini`, `azure`, `openrouter`, `ollama`, `omlx` and `hermes`. See the [provider table and setup instructions](INSPECTOR.md#configure-the-same-profiles-in-yaml) for endpoints, authentication and local models. Use a trusted directory and inspect the active destination before supplying credentials.
+For live calls, select a configured profile name. Without saved profiles you can select a built-in ID. A loaded collection never falls back to another live provider. Built-in names and aliases must refer to the matching provider. Supported providers are `openai`, `anthropic`, `gemini`, `azure`, `openrouter`, `ollama`, `omlx` and `hermes`. See the [provider table and setup instructions](INSPECTOR.md#configure-the-same-profiles-in-yaml) for endpoints, authentication and local models. Use a trusted directory and inspect the active destination before supplying credentials.
 
 ```sh
 # Validate a configured provider without sending a prompt.
-llm-guard-cli health --provider openai --dry-run
+llm-guard-cli --providers-config ./llm_providers.yaml health --provider openai --dry-run
 
 # This makes a live request with a prompt excerpt and may incur charges.
-llm-guard-cli scan --file examples/prompt_safe.txt --with-llm --provider openai
+llm-guard-cli --providers-config ./llm_providers.yaml scan --file examples/prompt_safe.txt --with-llm --provider openai
 ```
 
-`health` without `--dry-run` calls the requested profile, then uses `default_provider` if no profile was requested. If neither is set, it checks all profiles in the file or the provider environment variable when no profiles exist. Specify `--provider` to check just one. Live multi-profile checks reject a shared endpoint or use of a shared fallback key.
+With no selection, `health --dry-run` validates all saved profiles and a live health check accepts only a single saved profile. If several are configured, select one explicitly or set a default.
 
 ### Configuration
 
-For `scan`, provider selection uses `--provider`, then `LLM_GUARD_PROVIDER`, then the YAML `default_provider`, then OpenAI. Model and endpoint flags override environment values, which override profile settings. The `llm` section of an explicit `--config` file fills unset environment options. Profile credentials take precedence over a generic key. Only an explicit `--with-llm` requests a verdict.
+For both commands, selection uses `--provider`, then `LLM_GUARD_PROVIDER`, then the YAML `default_provider`. A scan with `--with-llm` requires a selection, even with an API key present. Model and endpoint flags override environment values, which override profile settings. The `llm` section of an explicit `--config` file fills unset environment options. Profile credentials take precedence over a generic key. Only an explicit `--with-llm` requests a verdict.
 
 | Environment variable | CLI option or use |
 | --- | --- |
@@ -129,7 +131,7 @@ For `scan`, provider selection uses `--provider`, then `LLM_GUARD_PROVIDER`, the
 | `LLM_GUARD_TIMEOUT_SECS` | Request timeout in seconds, default 30 |
 | `LLM_GUARD_MAX_RETRIES` | Retry limit for the standalone HTTP clients, including Gemini, OpenRouter, Ollama, oMLX and Hermes. The CLI’s Rig adapters do not use this setting. |
 
-The CLI reads `llm_providers.yaml` from the working directory. To use the installed Inspector app’s profiles, pass `--providers-config "$HOME/Library/Application Support/llm-guard/llm_providers.yaml"`. Prefer `api_key_env` to reference a provider-specific secret. `api_key` stores a literal key in plaintext. Local presets ignore `LLM_GUARD_API_KEY` to keep unrelated credentials away from local servers. See the [complete YAML example](../llm_providers.example.yaml).
+Prefer `api_key_env` to reference a provider-specific secret. `api_key` stores a literal key in plaintext. Local presets ignore `LLM_GUARD_API_KEY` to keep unrelated credentials away from local servers. See the [complete YAML example](../llm_providers.example.yaml).
 
 Set `max_excerpt_chars: 256` under a profile to send at most the first 256 characters after masking. Use a positive integer or omit the key for the default of 800. The CLI still scans the complete local input, subject to `--max-input-bytes`.
 

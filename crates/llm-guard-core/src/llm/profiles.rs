@@ -5,7 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
     env, fs,
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 /// A profile may have its own name, e.g. two different local Ollama models.
@@ -104,6 +104,12 @@ impl ProviderProfile {
             !self.name.eq_ignore_ascii_case("noop") || kind == ProviderKind::Noop,
             "the profile name noop is reserved for the offline provider"
         );
+        if let Ok(builtin) = ProviderKind::from_provider(&self.name) {
+            ensure!(
+                builtin == kind,
+                "profile name conflicts with a built-in provider"
+            );
+        }
         ensure!(kind != ProviderKind::Rig, "choose a specific provider");
         ensure!(
             self.timeout_secs != Some(0),
@@ -200,15 +206,51 @@ impl ProviderProfile {
 }
 
 impl ProviderProfiles {
+    /// The CLI and Inspector share a user-owned location even when run from source.
+    pub fn user_path() -> Result<PathBuf> {
+        let home = env::home_dir()
+            .filter(|dir| dir.is_absolute())
+            .context("cannot determine user profile directory, supply --providers-config")?;
+        let config = if cfg!(target_os = "macos") {
+            "Library/Application Support"
+        } else {
+            ".config"
+        };
+        Ok(home
+            .join(config)
+            .join("llm-guard")
+            .join("llm_providers.yaml"))
+    }
+
+    /// Explicit selections must identify an existing, usable collection.
     pub fn load(path: &Path) -> Result<Self> {
+        let profiles = Self::read(path, false)?;
+        ensure!(
+            !profiles.providers.is_empty(),
+            "provider configuration contains no profiles"
+        );
+        Ok(profiles)
+    }
+
+    /// First launch and deleting the last profile are valid for the user store.
+    pub fn load_optional(path: &Path) -> Result<Self> {
+        Self::read(path, true)
+    }
+
+    fn read(path: &Path, optional: bool) -> Result<Self> {
         let contents = match fs::read_to_string(path) {
             Ok(data) => data,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e)
+                if optional && e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() =>
+            {
+                return Ok(Self::default())
+            }
             Err(e) => return Err(e).context("could not read provider configuration"),
         };
-        if contents.trim().is_empty() {
-            return Ok(Self::default());
-        }
+        ensure!(
+            !contents.trim().is_empty(),
+            "provider configuration is blank"
+        );
         // Keep the original bare-list YAML format readable.
         #[derive(Deserialize)]
         #[serde(untagged)]
@@ -254,11 +296,22 @@ impl ProviderProfiles {
             .find(|p| p.name.eq_ignore_ascii_case(name))
     }
 
-    pub fn profile(&self, name: &str) -> ProviderProfile {
-        self.get(name).cloned().unwrap_or_else(|| ProviderProfile {
+    /// A named store must not silently lose its endpoint or sharing restrictions
+    /// by synthesizing a different live profile. The offline provider is always safe.
+    pub fn select(&self, name: &str) -> Result<ProviderProfile> {
+        if let Some(profile) = self.get(name) {
+            return Ok(profile.clone());
+        }
+        ensure!(
+            self.providers.is_empty() || name.eq_ignore_ascii_case("noop"),
+            "unknown provider profile, select a configured name with --provider"
+        );
+        let profile = ProviderProfile {
             name: name.to_owned(),
             ..Default::default()
-        })
+        };
+        profile.validate()?;
+        Ok(profile)
     }
 
     /// Replace the file atomically with a private temporary file on the same filesystem.
@@ -267,7 +320,7 @@ impl ProviderProfiles {
         if path.is_symlink() {
             bail!("choose the actual config file instead of a symlink");
         }
-        if &Self::load(path)? != original {
+        if &Self::load_optional(path)? != original {
             bail!("configuration changed on disk, reload it before saving");
         }
         let folder = path
@@ -334,7 +387,7 @@ mod tests {
         let saved = ProviderProfiles::load(&path).unwrap();
         assert!(saved == updated);
         for (name, limit) in [("short", 1), ("long", 2048)] {
-            let profile = saved.profile(name);
+            let profile = saved.get(name).unwrap();
             assert_eq!(profile.settings().unwrap().max_excerpt_chars, limit);
             assert_eq!(profile.cli_settings().unwrap().max_excerpt_chars, limit);
         }
@@ -381,7 +434,7 @@ mod tests {
         let saved = ProviderProfiles::load(&path).unwrap();
         assert!(saved == profiles);
         for (name, count) in [("summary", 0), ("detailed", 12), ("legacy", 8)] {
-            let profile = saved.profile(name);
+            let profile = saved.get(name).unwrap();
             assert_eq!(profile.settings().unwrap().max_findings, count);
             assert_eq!(profile.cli_settings().unwrap().max_findings, count);
         }
@@ -414,14 +467,16 @@ mod tests {
         let original = ProviderProfiles::load(&path).unwrap();
         assert!(
             original
-                .profile("legacy")
+                .get("legacy")
+                .unwrap()
                 .settings()
                 .unwrap()
                 .include_scan_details
         );
         assert!(
             !original
-                .profile("private")
+                .get("private")
+                .unwrap()
                 .settings()
                 .unwrap()
                 .include_scan_details
@@ -431,11 +486,18 @@ mod tests {
         updated.save(&path, &original).unwrap();
         let saved = ProviderProfiles::load(&path).unwrap();
         assert!(updated == saved);
-        assert_eq!(saved.profile("LEGACY").include_scan_details, Some(true));
-        assert_eq!(saved.profile("private").include_scan_details, Some(false));
+        assert_eq!(
+            saved.get("LEGACY").unwrap().include_scan_details,
+            Some(true)
+        );
+        assert_eq!(
+            saved.get("private").unwrap().include_scan_details,
+            Some(false)
+        );
         assert!(
             !saved
-                .profile("private")
+                .get("private")
+                .unwrap()
                 .resolve(HashMap::new())
                 .unwrap()
                 .include_scan_details

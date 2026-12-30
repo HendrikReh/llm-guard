@@ -6,7 +6,7 @@ use tempfile::tempdir;
 
 fn cli() -> Command {
     let mut cmd = cargo_bin_cmd!("llm-guard-cli");
-    cmd.env_remove("LLM_GUARD_MAX_INPUT_BYTES");
+    cmd.env_clear().env("HOME", "/nonexistent/llm-guard-test");
     cmd
 }
 
@@ -171,6 +171,7 @@ fn live_health_rejects_a_shared_key_across_providers_before_any_calls() {
     .unwrap();
     cli()
         .current_dir(dir.path())
+        .args(["--providers-config", "llm_providers.yaml"])
         .env("LLM_GUARD_API_KEY", "test-key")
         .env("LLM_GUARD_ENDPOINT", "http://127.0.0.1:0")
         .arg("health")
@@ -216,6 +217,7 @@ fn shared_yaml_selects_default_by_name_and_never_uses_an_unrelated_key() {
         "default_provider: offline\nproviders:\n  - name: offline\n    provider: noop\n  - name: remote\n    provider: openrouter\n    api_key_env: WORK_ROUTER_KEY\n    model: example/test\n").unwrap();
     cli()
         .current_dir(dir.path())
+        .args(["--providers-config", "llm_providers.yaml"])
         .env_remove("LLM_GUARD_PROVIDER")
         .args(["scan", "--with-llm", "--json"])
         .write_stdin("Hello")
@@ -224,6 +226,7 @@ fn shared_yaml_selects_default_by_name_and_never_uses_an_unrelated_key() {
         .stdout(contains("unavailable"));
     cli()
         .current_dir(dir.path())
+        .args(["--providers-config", "llm_providers.yaml"])
         .env("LLM_GUARD_API_KEY", "wrong")
         .env_remove("WORK_ROUTER_KEY")
         .args(["health", "--provider", "remote", "--dry-run"])
@@ -232,6 +235,7 @@ fn shared_yaml_selects_default_by_name_and_never_uses_an_unrelated_key() {
         .stderr(contains("WORK_ROUTER_KEY"));
     cli()
         .current_dir(dir.path())
+        .args(["--providers-config", "llm_providers.yaml"])
         .env("WORK_ROUTER_KEY", "fake-test-key")
         .args(["health", "--provider", "remote", "--dry-run"])
         .assert()

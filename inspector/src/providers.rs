@@ -227,7 +227,7 @@ pub struct Providers {
 
 impl Providers {
     pub fn new(path: PathBuf, window: &mut Window, cx: &mut App) -> Self {
-        let (profiles, status) = match ProviderProfiles::load(&path) {
+        let (profiles, status) = match ProviderProfiles::load_optional(&path) {
             Ok(p) => (p, String::new()),
             Err(e) => (ProviderProfiles::default(), e.to_string()),
         };
@@ -841,8 +841,14 @@ mod tests {
             window.click("save-profile", cx);
             window.click("reload", cx);
             let profiles = ProviderProfiles::load(&config).unwrap();
-            assert_eq!(profiles.profile("remote").include_scan_details, Some(true));
-            assert_eq!(profiles.profile("desk").include_scan_details, Some(false));
+            assert_eq!(
+                profiles.get("remote").unwrap().include_scan_details,
+                Some(true)
+            );
+            assert_eq!(
+                profiles.get("desk").unwrap().include_scan_details,
+                Some(false)
+            );
             assert_eq!(window.find(DEFAULT).checked(), Some(false));
             window.click("inspect", cx);
             window.click("ask", cx);
@@ -919,7 +925,7 @@ mod tests {
             window.click("delete", cx);
             assert_eq!(ProviderProfiles::load(&config).unwrap().providers.len(), 1);
             window.click("delete", cx);
-            assert!(ProviderProfiles::load(&config)
+            assert!(ProviderProfiles::load_optional(&config)
                 .unwrap()
                 .providers
                 .is_empty());

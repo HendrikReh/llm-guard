@@ -1,4 +1,4 @@
-# Copy to llm_providers.yaml in a trusted working directory, or use the Inspector.
+# Save a trusted copy and select it with --providers-config ./llm_providers.yaml.
 # Model IDs are examples. Set the exact names installed or available to you.
 # A default selects a profile. Scanning is local until you request a model verdict.
 # max_excerpt_chars limits the text sent after masking. Use a positive integer.

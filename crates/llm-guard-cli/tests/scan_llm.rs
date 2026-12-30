@@ -4,7 +4,9 @@ use std::fs::write;
 
 #[test]
 fn scan_with_llm_noop_provider() {
+    let home = tempfile::tempdir().unwrap();
     let mut cmd = cargo_bin_cmd!("llm-guard-cli");
+    cmd.env_clear().env("HOME", home.path());
     cmd.env("LLM_GUARD_PROVIDER", "noop")
         .env_remove("LLM_GUARD_API_KEY")
         .args(["scan", "--with-llm"])
@@ -24,7 +26,9 @@ fn scan_with_config_file() {
     )
     .unwrap();
 
+    let home = tempfile::tempdir().unwrap();
     let mut cmd = cargo_bin_cmd!("llm-guard-cli");
+    cmd.env_clear().env("HOME", home.path());
     cmd.env_remove("LLM_GUARD_PROVIDER")
         .env_remove("LLM_GUARD_API_KEY")
         .args([

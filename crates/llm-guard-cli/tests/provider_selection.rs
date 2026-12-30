@@ -67,3 +67,117 @@ fn genuine_noop_does_not_read_credentials() {
             .success();
     }
 }
+
+#[test]
+#[ignore = "requires loopback networking"]
+fn unsafe_selections_fail_before_contacting_any_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let path = dir.path().join("profiles.yaml");
+    for (yaml, provider) in [
+        (None, "ollama"),
+        (Some("  \n"), "ollama"),
+        (Some("providers: []"), "ollama"),
+        (Some("invalid: ["), "ollama"),
+        (Some("- name: offline\n  provider: noop"), "ollama"),
+        (Some("- name: offline\n  provider: noop"), "unknown"),
+        (Some("- name: openai\n  provider: ollama"), "openai"),
+        (
+            Some("- name: desk\n  provider: ollama\n- name: DESK\n  provider: noop"),
+            "desk",
+        ),
+    ] {
+        if let Some(yaml) = yaml {
+            fs::write(&path, yaml).unwrap();
+        }
+        for args in [&["scan", "--with-llm"][..], &["health"][..]] {
+            let result = cli(dir.path())
+                .env("LLM_GUARD_ENDPOINT", &endpoint)
+                .env("LLM_GUARD_MODEL", "mock")
+                .args(["--providers-config", "profiles.yaml"])
+                .args(args)
+                .args(["--provider", provider])
+                .write_stdin("synthetic")
+                .assert();
+            assert_no_connections(&listener);
+            result.code(1).stdout("");
+        }
+    }
+}
+
+#[test]
+fn no_working_directory_discovery_or_implicit_remote_default() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("llm_providers.yaml"),
+        "default_provider: desk\nproviders:\n  - name: desk\n    provider: noop\n",
+    )
+    .unwrap();
+    for args in [&["scan", "--with-llm"][..], &["health", "--dry-run"][..]] {
+        cli(dir.path())
+            .args(args)
+            .write_stdin("synthetic")
+            .assert()
+            .code(1)
+            .stdout("")
+            .stderr(contains("--provider"));
+    }
+    cli(dir.path())
+        .args([
+            "--providers-config",
+            "llm_providers.yaml",
+            "scan",
+            "--with-llm",
+        ])
+        .write_stdin("synthetic")
+        .assert()
+        .success()
+        .stdout(contains("unavailable"));
+}
+
+#[test]
+fn missing_selection_never_defaults_to_openai() {
+    let dir = tempfile::tempdir().unwrap();
+    cli(dir.path())
+        .args(["scan", "--with-llm"])
+        .write_stdin("synthetic")
+        .assert()
+        .code(1)
+        .stdout("")
+        .stderr(contains("--provider"));
+}
+
+#[test]
+fn user_profiles_are_shared_and_an_explicit_file_replaces_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join(if cfg!(target_os = "macos") {
+        "Library/Application Support/llm-guard"
+    } else {
+        ".config/llm-guard"
+    });
+    fs::create_dir_all(&folder).unwrap();
+    let yaml = "default_provider: desk\nproviders:\n  - name: desk\n    provider: noop\n";
+    fs::write(folder.join("llm_providers.yaml"), yaml).unwrap();
+    fs::write(
+        dir.path().join("llm_providers.yaml"),
+        yaml.replace("desk", "explicit"),
+    )
+    .unwrap();
+    cli(dir.path())
+        .arg("health")
+        .assert()
+        .success()
+        .stdout(contains("Checking provider desk"));
+    cli(dir.path())
+        .args(["--providers-config", "llm_providers.yaml", "health"])
+        .assert()
+        .success()
+        .stdout(contains("Checking provider explicit"));
+    cli(dir.path())
+        .args(["scan", "--with-llm", "--json"])
+        .write_stdin("synthetic")
+        .assert()
+        .success()
+        .stdout(contains("unavailable"));
+}

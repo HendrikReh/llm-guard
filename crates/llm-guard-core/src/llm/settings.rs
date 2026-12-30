@@ -42,7 +42,7 @@ impl LlmSettings {
 
     /// Load settings from environment variables.
     ///
-    /// * `LLM_GUARD_PROVIDER` — Provider identifier (default: `openai`).
+    /// * `LLM_GUARD_PROVIDER` — Explicit provider identifier.
     /// * `LLM_GUARD_API_KEY`  — API key/token (optional for local servers).
     /// * `LLM_GUARD_ENDPOINT` — Optional custom endpoint/base URL.
     pub fn from_env() -> Result<Self> {
@@ -70,9 +70,10 @@ impl LlmSettings {
             .map(|v| v.trim())
             .filter(|v| !v.is_empty())
             .map(|v| v.to_string())
-            .unwrap_or_else(|| "openai".to_string());
+            .context("select a provider with LLM_GUARD_PROVIDER")?;
         let api_key = get_trimmed(Self::API_KEY_ENV).unwrap_or_default();
-        if api_key.is_empty() && !super::ProviderKind::from_provider(&provider)?.key_optional() {
+        let kind = super::ProviderKind::from_provider(&provider)?;
+        if api_key.is_empty() && !kind.key_optional() {
             anyhow::bail!(
                 "set {} or configure an API key for {provider}",
                 Self::API_KEY_ENV
@@ -130,27 +131,9 @@ mod tests {
     }
 
     #[test]
-    fn defaults_to_openai_provider() {
-        with_env_lock(|| {
-            env::remove_var(LlmSettings::PROVIDER_ENV);
-            env::set_var(LlmSettings::API_KEY_ENV, "secret");
-            env::remove_var(LlmSettings::ENDPOINT_ENV);
-            env::remove_var(LlmSettings::MODEL_ENV);
-            env::remove_var(LlmSettings::TIMEOUT_ENV);
-            env::remove_var(LlmSettings::RETRIES_ENV);
-            env::remove_var(LlmSettings::API_VERSION_ENV);
-
-            let settings = LlmSettings::from_env().expect("should load settings");
-            assert_eq!(settings.provider, "openai");
-            assert_eq!(settings.api_key, "secret");
-            assert!(settings.endpoint.is_none());
-            assert!(settings.model.is_none());
-            assert!(settings.deployment.is_none());
-            assert!(settings.project.is_none());
-            assert!(settings.workspace.is_none());
-            assert_eq!(settings.max_retries, 2);
-            assert!(settings.api_version.is_none());
-        });
+    fn missing_provider_does_not_select_a_remote_service() {
+        let vars = HashMap::from([(LlmSettings::API_KEY_ENV.to_string(), "synthetic".into())]);
+        assert!(LlmSettings::from_map(vars).is_err());
     }
 
     #[test]

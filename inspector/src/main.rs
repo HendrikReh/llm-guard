@@ -513,22 +513,9 @@ gpui_kit::actions!(inspector, [Quit]);
 #[derive(Parser)]
 #[command(version)]
 struct Options {
-    /// Read and save the same YAML profiles as llm-guard-cli.
-    #[arg(long, default_value_os_t = default_providers_path())]
-    providers_config: PathBuf,
-}
-
-fn default_providers_path() -> PathBuf {
-    // Finder launches bundles without a project working directory.
-    #[cfg(target_os = "macos")]
-    if std::env::current_exe()
-        .is_ok_and(|path| path.ends_with("Contents/MacOS/llm-guard-inspector"))
-    {
-        if let Some(dir) = dirs::config_dir() {
-            return dir.join("llm-guard").join("llm_providers.yaml");
-        }
-    }
-    PathBuf::from("llm_providers.yaml")
+    /// Select an existing trusted YAML file instead of the user profile store.
+    #[arg(long)]
+    providers_config: Option<PathBuf>,
 }
 
 fn init_app(cx: &mut App) {
@@ -548,8 +535,15 @@ fn init_app(cx: &mut App) {
     .detach();
 }
 
-fn main() {
-    let args = Options::parse();
+fn main() -> anyhow::Result<()> {
+    use llm_guard_core::llm::ProviderProfiles;
+    let config = match Options::parse().providers_config {
+        Some(path) => {
+            ProviderProfiles::load(&path)?;
+            path
+        }
+        None => ProviderProfiles::user_path()?,
+    };
     gpui_kit::application().with_assets(Assets).run(move |cx| {
         init_app(cx);
         let options = WindowOptions {
@@ -567,11 +561,12 @@ fn main() {
         };
         let path = dirs::config_dir().map(|dir| dir.join("llm-guard").join("theme"));
         gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| Inspector::new(path, args.providers_config, window, cx))
+            cx.new(|cx| Inspector::new(path, config, window, cx))
         })
         .expect("could not open LLM-Guard Inspector");
         cx.activate(true);
     });
+    Ok(())
 }
 
 #[cfg(test)]
