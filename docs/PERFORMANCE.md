@@ -63,4 +63,22 @@ The synthetic packs are 90% literals and 10% regexes. Each matches the same 100 
 
 For the 100-rule pack, scoring existing findings took 3.60 µs. Human rendering took 45.11 µs, pretty JSON 16.87 µs and JSON Lines 11.77 µs. These are Criterion point estimates. The synthetic pack differs from the bundled CLI rules.
 
-Build Pages with the Rust toolchain that has the WASM target installed, then run `node scripts/bench_wasm.mjs`. The [Node 22 run](performance/wasm-m4-pro.json) loaded 1,328,118 WASM bytes from disk. Initialization took 15.30 ms excluding disk I/O. The first ordinary scan took 12.11 ms. Each 4,096-scalar case records its first scan separately, skips one warm-up and measures 30 scans including JSON generation. Repeated p95 was 3.05 ms ordinary, 2.66 ms Unicode and 3.11 ms dense. These include the current per-call scanner construction and exclude browser rendering and asset downloads.
+Build Pages with the Rust toolchain that has the WASM target installed, then run `node scripts/bench_wasm.mjs`. The [Node 22 run](performance/wasm-m4-pro.json) loaded 1,328,118 WASM bytes from disk. Initialization took 15.30 ms excluding disk I/O. The first ordinary scan took 12.11 ms. Each 4,096-scalar case records its first scan separately, skips one warm-up and measures 30 scans including JSON generation. Repeated p95 was 3.05 ms ordinary, 2.66 ms Unicode and 3.11 ms dense. These historical measurements include per-call scanner construction and exclude browser rendering and asset downloads.
+
+## Bounded retention on the reference Mac
+
+At 2d910f0 the [CLI run](performance/cli-2d910f0.json) used the same 48 scenarios and 30 timed trials per scenario as a66b0e3. Every total count and exit code matched. Each report retained the smaller of 100 or the complete count. The dense 1 MB case counted 125,000 matches. Separate tests compare every family contribution and the exact floating-point score to the full legacy calculation at multiple caps.
+
+| stdin case | Median ms | p95 ms | Peak RSS MB | Output bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Empty JSON | 11.24 | 12.65 | 10.19 | 268 |
+| 10K ordinary JSON | 11.95 | 14.35 | 10.22 | 272 |
+| 10K Unicode scalars JSON | 10.47 | 13.17 | 9.93 | 272 |
+| 10K dense JSON | 13.52 | 16.57 | 10.52 | 27,423 |
+| 1 MB ordinary JSON | 17.72 | 21.96 | 10.80 | 274 |
+| 1 MB dense JSON | 19.36 | 27.30 | 11.12 | 27,443 |
+| 1 MB dense human | 18.21 | 20.95 | 11.17 | 17,470 |
+
+Maximum measured RSS was 11,403,264 bytes. The slowest startup p95 was 24.84 ms and the slowest 10,000-scalar p95 was 20.83 ms. These observations meet the numerical gates. Startup and short cases took longer than in the historical run. The build jobs for this checkout had finished, but system load remained elevated (one-minute average 47.13 at start and 38.57 at finish). Temperature and link speed were unrecorded. Treat latency comparisons as provisional and repeat on a quiet machine before release qualification.
+
+The [Node 22.22.3 run](performance/wasm-2d910f0.json) loaded 1,296,962 WASM bytes. Initialization took 34.04 ms and the first ordinary scan took 15.54 ms. With the compiled scanner cached, repeated p95 was 0.45 ms ordinary, 0.21 ms Unicode and 0.66 ms dense. The dense case retained 100 of 512 matches.
