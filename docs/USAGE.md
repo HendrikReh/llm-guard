@@ -50,7 +50,8 @@ The first supplied value wins.
 1. `--max-input-bytes 2000000`
 2. `LLM_GUARD_MAX_INPUT_BYTES=2000000`
 3. `scanner.max_input_bytes` in a file passed with `--config`
-4. The default of 1,000,000 bytes
+4. `scanner.max_input_bytes` in `~/Library/Application Support/llm-guard/config.toml`
+5. The default of 1,000,000 bytes
 
 For example, save this as `limits.toml`, then run `llm-guard-cli --config limits.toml scan --file examples/chat.txt`.
 
@@ -123,7 +124,19 @@ With no selection, `health --dry-run` validates all saved profiles and a live he
 
 ### Configuration
 
-For both commands, selection uses `--provider`, then `LLM_GUARD_PROVIDER`, then the YAML `default_provider`. A scan with `--with-llm` requires a selection, even with an API key present. Model and endpoint flags override environment values, which override profile settings. A credential selected by a profile is bound to its configured or default endpoint. A different endpoint override fails before lookup. The `llm` section of an explicit `--config` file fills unset environment options. Profile credentials take precedence over a generic key. Only an explicit `--with-llm` requests a verdict.
+Source builds accept general TOML, JSON and YAML settings. Use `schema_version = 1` in TOML or the equivalent integer in JSON and YAML. Provider YAML accepts `schema_version: 1` alongside `providers` and optional `default_provider`. Existing unversioned settings and bare profile lists still work. Unknown fields and versions fail. Import plaintext keys only through [explicit migration](MIGRATION.md).
+
+Try the [offline settings example](../examples/settings-v1.toml) in a clean environment.
+
+```sh
+llm-guard-cli --config examples/settings-v1.toml config validate
+llm-guard-cli --config examples/settings-v1.toml config show
+llm-guard-cli --config examples/settings-v1.toml scan --with-llm --provider noop --file examples/prompt_safe.txt --json
+```
+
+Validation checks structure, selected settings and credential bindings without reading credentials or contacting a provider. With no selection, both config commands inspect all saved profiles. Show emits JSON with a source for each setting. Only the endpoint origin and credential mechanism are displayed. Model, deployment, project, workspace and API version values are masked. A null model leaves selection to the adapter.
+
+Selection uses `--provider`, then `LLM_GUARD_PROVIDER`, explicit `--config` (`llm.provider`), explicit `--providers-config` (`default_provider`), user config.toml and finally the user profile default. Only `--with-llm` requests a verdict, and it requires a selection. Environment values override file options and command flags override both. A provider-specific general setting applies only to its matching name. Explicit profile collections replace the user profiles. The general file may specify a credential reference with a provider instead of loading a profile collection. Conflicting references fail. Profile credentials stay bound to the configured or default endpoint. Private HTTP approval stays bound to its exact destination. Changes to either destination fail before lookup.
 
 | Environment variable | CLI option or use |
 | --- | --- |

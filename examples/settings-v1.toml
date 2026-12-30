@@ -1,0 +1,7 @@
+schema_version = 1
+
+[scanner]
+max_input_bytes = 1000000
+
+[llm]
+provider = "noop"

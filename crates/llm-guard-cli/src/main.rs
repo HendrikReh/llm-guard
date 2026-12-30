@@ -1,4 +1,3 @@
-use std::env;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::Arc;
@@ -6,13 +5,14 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
-use config::Config;
+mod configuration;
+use configuration::Config;
 mod migration;
 use llm_guard_core::{
     render_report, CompiledScanner, FileRuleRepository, OutputFormat, RiskBand, RiskThresholds,
     RuleKind, ScanReport, ScoreBreakdown,
 };
-use llm_guard_providers::ProviderProfiles;
+
 use llm_guard_providers::{build_client, LlmClient};
 use tokio::{
     fs,
@@ -81,24 +81,8 @@ enum Commands {
         /// Send a prompt excerpt and finding metadata to an optional LLM provider.
         #[arg(long = "with-llm")]
         with_llm: bool,
-        /// Select a configured profile or provider (e.g. openrouter, ollama, omlx, hermes).
-        #[arg(long)]
-        provider: Option<String>,
-        /// Override model identifier for the selected provider.
-        #[arg(long)]
-        model: Option<String>,
-        /// Override endpoint/base URL for the selected provider.
-        #[arg(long)]
-        endpoint: Option<String>,
-        /// Override deployment identifier (Azure) when using rig-backed providers.
-        #[arg(long)]
-        deployment: Option<String>,
-        /// Override project identifier for providers that require it.
-        #[arg(long)]
-        project: Option<String>,
-        /// Override workspace identifier for providers that require it.
-        #[arg(long)]
-        workspace: Option<String>,
+        #[command(flatten)]
+        overrides: ScanOverrides,
     },
     /// Execute health checks against configured LLM providers.
     Health {
@@ -111,13 +95,26 @@ enum Commands {
     },
 }
 
-struct ScanOverrides<'a> {
-    provider: Option<&'a str>,
-    model: Option<&'a str>,
-    endpoint: Option<&'a str>,
-    deployment: Option<&'a str>,
-    project: Option<&'a str>,
-    workspace: Option<&'a str>,
+#[derive(clap::Args, Debug, Default)]
+struct ScanOverrides {
+    /// Select a configured profile or provider (e.g. openrouter, ollama, omlx, hermes).
+    #[arg(long)]
+    provider: Option<String>,
+    /// Override model identifier for the selected provider.
+    #[arg(long)]
+    model: Option<String>,
+    /// Override endpoint/base URL for the selected provider.
+    #[arg(long)]
+    endpoint: Option<String>,
+    /// Override deployment identifier (Azure) when using rig-backed providers.
+    #[arg(long)]
+    deployment: Option<String>,
+    /// Override project identifier for providers that require it.
+    #[arg(long)]
+    project: Option<String>,
+    /// Override workspace identifier for providers that require it.
+    #[arg(long)]
+    workspace: Option<String>,
 }
 
 struct ScanInputOptions<'a> {
@@ -125,7 +122,7 @@ struct ScanInputOptions<'a> {
     json: bool,
     tail: bool,
     with_llm: bool,
-    overrides: ScanOverrides<'a>,
+    overrides: ScanOverrides,
     max_input_bytes: usize,
 }
 
@@ -293,11 +290,8 @@ mod tail_tests {
 #[cfg(test)]
 mod input_limit_tests {
     use super::*;
-    use once_cell::sync::Lazy;
-    use std::sync::Mutex;
-    use tempfile::tempdir;
 
-    static INPUT_ENV_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+    use tempfile::tempdir;
 
     #[tokio::test]
     async fn read_input_rejects_large_file() {
@@ -343,58 +337,6 @@ mod input_limit_tests {
             .any(|cause| cause.to_string().to_lowercase().contains("utf-8"));
         assert!(has_utf8, "unexpected error chain: {err:#}");
     }
-
-    #[test]
-    fn resolve_max_input_bytes_defaults() {
-        let _guard = INPUT_ENV_LOCK.lock().unwrap();
-        std::env::remove_var("LLM_GUARD_MAX_INPUT_BYTES");
-        let cli = Cli::parse_from(["llm-guard-cli"]);
-        let resolved =
-            resolve_max_input_bytes(cli.max_input_bytes).expect("default should resolve");
-        assert_eq!(resolved, DEFAULT_MAX_INPUT_BYTES);
-    }
-
-    #[test]
-    fn resolve_max_input_bytes_env_override() {
-        let _guard = INPUT_ENV_LOCK.lock().unwrap();
-        std::env::set_var("LLM_GUARD_MAX_INPUT_BYTES", "2048");
-        let cli = Cli::parse_from(["llm-guard-cli"]);
-        let resolved =
-            resolve_max_input_bytes(cli.max_input_bytes).expect("env override should resolve");
-        assert_eq!(resolved, 2048);
-        std::env::remove_var("LLM_GUARD_MAX_INPUT_BYTES");
-    }
-
-    #[test]
-    fn resolve_max_input_bytes_cli_precedence() {
-        let _guard = INPUT_ENV_LOCK.lock().unwrap();
-        std::env::set_var("LLM_GUARD_MAX_INPUT_BYTES", "2048");
-        let cli = Cli::parse_from(["llm-guard-cli", "--max-input-bytes", "4096"]);
-        let resolved =
-            resolve_max_input_bytes(cli.max_input_bytes).expect("cli override should resolve");
-        assert_eq!(resolved, 4096);
-        std::env::remove_var("LLM_GUARD_MAX_INPUT_BYTES");
-    }
-
-    #[test]
-    fn resolve_max_input_bytes_invalid_env() {
-        let _guard = INPUT_ENV_LOCK.lock().unwrap();
-        std::env::set_var("LLM_GUARD_MAX_INPUT_BYTES", "not-a-number");
-        let cli = Cli::parse_from(["llm-guard-cli"]);
-        let err =
-            resolve_max_input_bytes(cli.max_input_bytes).expect_err("invalid env should error");
-        assert!(err.to_string().contains("positive integer"));
-        std::env::remove_var("LLM_GUARD_MAX_INPUT_BYTES");
-    }
-
-    #[test]
-    fn resolve_max_input_bytes_cli_zero_rejected() {
-        let _guard = INPUT_ENV_LOCK.lock().unwrap();
-        let cli = Cli::parse_from(["llm-guard-cli", "--max-input-bytes", "0"]);
-        let err = resolve_max_input_bytes(cli.max_input_bytes)
-            .expect_err("zero limit should be rejected");
-        assert!(err.to_string().contains("greater than zero"));
-    }
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -415,7 +357,27 @@ async fn run() -> Result<i32> {
         Some(dir) => FileRuleRepository::new(dir),
         None => FileRuleRepository::bundled(),
     };
+    let load = |review| {
+        Config::load(
+            cli.config_file.as_deref(),
+            cli.providers_config.as_deref(),
+            cli.max_input_bytes,
+            review,
+        )
+    };
     match cli.command.unwrap_or(Commands::ListRules { json: false }) {
+        Commands::Config {
+            command: migration::Command::Show(args),
+        } => {
+            load(true)?.inspect(&args, true)?;
+            Ok(0)
+        }
+        Commands::Config {
+            command: migration::Command::Validate(args),
+        } => {
+            load(true)?.inspect(&args, false)?;
+            Ok(0)
+        }
         Commands::Config { command } => {
             migration::run(
                 command,
@@ -434,26 +396,10 @@ async fn run() -> Result<i32> {
             json,
             tail,
             with_llm,
-            provider,
-            model,
-            endpoint,
-            deployment,
-            project,
-            workspace,
+            overrides,
         } => {
-            let general = apply_config_overrides(cli.config_file.as_ref())?;
-            let max_input_bytes = resolve_max_input_bytes(cli.max_input_bytes)?;
-            let provider_profiles = if let Some(profiles) = general {
-                anyhow::ensure!(
-                    cli.providers_config.is_none(),
-                    "choose a single credential configuration"
-                );
-                profiles
-            } else if with_llm {
-                load_profiles(cli.providers_config.as_deref())?
-            } else {
-                ProviderProfiles::default()
-            };
+            let config = load(with_llm)?;
+            let max_input_bytes = config.max_input_bytes;
             scan_input(
                 rules,
                 ScanInputOptions {
@@ -461,142 +407,17 @@ async fn run() -> Result<i32> {
                     json,
                     tail,
                     with_llm,
-                    overrides: ScanOverrides {
-                        provider: provider.as_deref(),
-                        model: model.as_deref(),
-                        endpoint: endpoint.as_deref(),
-                        deployment: deployment.as_deref(),
-                        project: project.as_deref(),
-                        workspace: workspace.as_deref(),
-                    },
+                    overrides,
                     max_input_bytes,
                 },
-                &provider_profiles,
+                &config,
             )
             .await
         }
         Commands::Health { provider, dry_run } => {
-            let provider_profiles = load_profiles(cli.providers_config.as_deref())?;
-            run_health(&provider_profiles, provider.as_deref(), !dry_run).await
+            run_health(&load(true)?, provider, !dry_run).await
         }
     }
-}
-
-fn load_profiles(explicit: Option<&Path>) -> Result<ProviderProfiles> {
-    match explicit {
-        Some(path) => ProviderProfiles::load(path),
-        None => ProviderProfiles::load_optional(&ProviderProfiles::user_path()?),
-    }
-}
-
-fn selected_provider<'a>(
-    flag: Option<&'a str>,
-    env: Option<&'a str>,
-    profiles: &'a ProviderProfiles,
-) -> Option<&'a str> {
-    flag.or(env).or(profiles.default_provider.as_deref())
-}
-
-fn apply_config_overrides(config_path: Option<&PathBuf>) -> Result<Option<ProviderProfiles>> {
-    let Some(path) = config_path else {
-        return Ok(None);
-    };
-    let settings = Config::builder()
-        .add_source(config::File::from(path.as_path()))
-        .build()
-        .map_err(|_| anyhow!("failed to load configuration file {}", path.display()))?;
-
-    anyhow::ensure!(
-        settings.get::<config::Value>("llm.api_key").is_err(),
-        "plaintext keys require config migrate"
-    );
-    let profiles = if settings
-        .get::<config::Value>("llm.keychain_account")
-        .is_ok()
-        || settings.get::<config::Value>("llm.api_key_env").is_ok()
-    {
-        let profile = migration::general_profile(
-            settings
-                .get("llm")
-                .map_err(|_| anyhow!("invalid llm configuration"))?,
-        )?;
-        Some(ProviderProfiles {
-            default_provider: Some(profile.name.clone()),
-            providers: vec![profile],
-        })
-    } else {
-        None
-    };
-
-    maybe_set_env(
-        "LLM_GUARD_PROVIDER",
-        settings.get_string("llm.provider").ok(),
-    );
-
-    maybe_set_env(
-        "LLM_GUARD_ENDPOINT",
-        settings.get_string("llm.endpoint").ok(),
-    );
-    maybe_set_env("LLM_GUARD_MODEL", settings.get_string("llm.model").ok());
-    maybe_set_env(
-        "LLM_GUARD_TIMEOUT_SECS",
-        settings.get_string("llm.timeout_secs").ok(),
-    );
-    maybe_set_env(
-        "LLM_GUARD_MAX_RETRIES",
-        settings.get_string("llm.max_retries").ok(),
-    );
-    maybe_set_env(
-        "LLM_GUARD_API_VERSION",
-        settings.get_string("llm.api_version").ok(),
-    );
-    maybe_set_env(
-        "LLM_GUARD_DEPLOYMENT",
-        settings.get_string("llm.deployment").ok(),
-    );
-    maybe_set_env("LLM_GUARD_PROJECT", settings.get_string("llm.project").ok());
-    maybe_set_env(
-        "LLM_GUARD_WORKSPACE",
-        settings.get_string("llm.workspace").ok(),
-    );
-    if env::var("LLM_GUARD_MAX_INPUT_BYTES").map_or(true, |s| s.trim().is_empty()) {
-        if let Ok(limit) = settings.get_string("scanner.max_input_bytes") {
-            env::set_var("LLM_GUARD_MAX_INPUT_BYTES", limit);
-        }
-    }
-
-    Ok(profiles)
-}
-
-fn maybe_set_env(var: &str, value: Option<String>) {
-    if std::env::var(var).is_ok() {
-        return;
-    }
-    if let Some(value) = value {
-        std::env::set_var(var, value);
-    }
-}
-
-fn resolve_max_input_bytes(limit: Option<usize>) -> Result<usize> {
-    if let Some(bytes) = limit {
-        return ensure_positive(bytes, "--max-input-bytes CLI flag");
-    }
-    if let Ok(from_env) = std::env::var("LLM_GUARD_MAX_INPUT_BYTES") {
-        if !from_env.trim().is_empty() {
-            let parsed = from_env.trim().parse::<usize>().with_context(|| {
-                format!("LLM_GUARD_MAX_INPUT_BYTES must be a positive integer (got `{from_env}`)")
-            })?;
-            return ensure_positive(parsed, "LLM_GUARD_MAX_INPUT_BYTES");
-        }
-    }
-    Ok(DEFAULT_MAX_INPUT_BYTES)
-}
-
-fn ensure_positive(value: usize, source: &str) -> Result<usize> {
-    if value == 0 {
-        bail!("{source} must be greater than zero");
-    }
-    Ok(value)
 }
 
 async fn read_stream_with_limit<R>(reader: &mut R, max_bytes: usize) -> Result<String>
@@ -664,22 +485,14 @@ fn list_rules(repo: FileRuleRepository, json: bool) -> Result<()> {
 async fn scan_input(
     repo: FileRuleRepository,
     options: ScanInputOptions<'_>,
-    provider_profiles: &ProviderProfiles,
+    config: &Config,
 ) -> Result<i32> {
     let ScanInputOptions {
         file,
         json,
         tail,
         with_llm,
-        overrides:
-            ScanOverrides {
-                provider,
-                model,
-                endpoint,
-                deployment,
-                project,
-                workspace,
-            },
+        overrides,
         max_input_bytes,
     } = options;
 
@@ -689,22 +502,11 @@ async fn scan_input(
         .with_context(|| format!("failed to compile {}", repo.source_label()))?;
 
     let llm_client: Option<Arc<dyn LlmClient>> = if with_llm {
-        let env_provider = env::var("LLM_GUARD_PROVIDER").ok();
-        let name = selected_provider(provider, env_provider.as_deref(), provider_profiles)
+        let target = config
+            .targets(&overrides, false)?
+            .pop()
             .context("select a provider with --provider, LLM_GUARD_PROVIDER or default_provider")?;
-        let mut settings = provider_profiles
-            .select(name)?
-            .cli_settings_for_endpoint(endpoint)?;
-        for (target, value) in [
-            (&mut settings.model, model),
-            (&mut settings.deployment, deployment),
-            (&mut settings.project, project),
-            (&mut settings.workspace, workspace),
-        ] {
-            if let Some(value) = value {
-                *target = Some(value.to_owned());
-            }
-        }
+        let settings = target.profile.settings()?;
         let client = build_client(&settings)?;
         Some(client.into())
     } else {
@@ -831,24 +633,23 @@ fn exit_code_for_band(band: RiskBand) -> i32 {
     }
 }
 
-async fn run_health(
-    profiles: &ProviderProfiles,
-    provider_filter: Option<&str>,
-    perform_call: bool,
-) -> Result<i32> {
-    let env_provider = env::var("LLM_GUARD_PROVIDER").ok();
-    let mut targets = match selected_provider(provider_filter, env_provider.as_deref(), profiles) {
-        Some(name) => vec![profiles.select(name)?],
-        None if profiles.providers.is_empty() => bail!("no provider selected, supply --provider"),
-        None if perform_call && profiles.providers.len() > 1 => {
-            bail!("select one --provider for a live health check")
-        }
-        None => profiles.providers.clone(),
-    };
-    targets.sort_by(|a, b| a.name.cmp(&b.name));
-
+async fn run_health(config: &Config, provider: Option<String>, perform_call: bool) -> Result<i32> {
+    let targets = config.targets(
+        &ScanOverrides {
+            provider,
+            ..Default::default()
+        },
+        true,
+    )?;
+    if targets.is_empty() {
+        bail!("no provider selected, supply --provider")
+    }
+    if perform_call && targets.len() > 1 {
+        bail!("select one --provider for a live health check")
+    }
     let mut failed = false;
-    for provider in targets {
+    for target in targets {
+        let provider = target.profile;
         println!("Checking provider {}...", provider.name);
         match check_provider(&provider, perform_call).await {
             Ok(()) => println!("  ok"),
@@ -866,7 +667,7 @@ async fn check_provider(
     provider: &llm_guard_providers::ProviderProfile,
     perform_call: bool,
 ) -> Result<()> {
-    let settings = provider.cli_settings()?;
+    let settings = provider.settings()?;
     tracing::debug!(provider = ?settings.provider_kind()?, live = perform_call, "checking provider");
     let client = build_client(&settings)?;
     if perform_call {

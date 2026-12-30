@@ -109,10 +109,7 @@ impl ProviderProfile {
             );
         }
         ensure!(kind != ProviderKind::Rig, "choose a specific provider");
-        ensure!(
-            self.timeout_secs != Some(0),
-            "timeout_secs must be positive"
-        );
+        super::transport::validate_timeout(self.timeout_secs)?;
         ensure!(
             self.max_excerpt_chars != Some(0),
             "The masked excerpt limit must be at least 1 character."
@@ -314,15 +311,29 @@ impl ProviderProfiles {
         );
         // Keep the original bare-list YAML format readable.
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct NamedFile {
+            #[serde(default = "legacy_version")]
+            schema_version: u32,
+            default_provider: Option<String>,
+            providers: Vec<ProviderProfile>,
+        }
+        fn legacy_version() -> u32 {
+            1
+        }
+        #[derive(Deserialize)]
         #[serde(untagged)]
         enum File {
-            Named(ProviderProfiles),
+            Named(NamedFile),
             List(Vec<ProviderProfile>),
         }
         let profiles = match serde_yaml::from_str::<File>(&contents).map_err(|_| {
             anyhow::anyhow!("invalid provider YAML, check field names and types or run config migrate for legacy plaintext keys")
         })? {
-            File::Named(profiles) => profiles,
+            File::Named(file) => {
+                ensure!(file.schema_version==1,"unsupported provider configuration version");
+                Self{default_provider:file.default_provider,providers:file.providers}
+            },
             File::List(providers) => Self {
                 providers,
                 default_provider: None,

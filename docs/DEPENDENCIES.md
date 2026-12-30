@@ -17,7 +17,7 @@ Check both lockfiles on every dependency change and before release. Refresh Rust
 
 On the M4 Pro, the locked graphs were checked at their respective floors and on 1.100.1. After the transport and Inspector updates, cargo audit reported zero vulnerability advisories in either lock. No advisory IDs are ignored. The following maintenance warnings remain visible.
 
-- The CLI and providers use YAML readers through config and serde_yaml. Track yaml-rust and unsafe-libyaml while preserving legacy import compatibility.
+- The CLI and providers share serde_yaml. Track unsafe-libyaml for legacy import compatibility. Typed settings removed the config and yaml-rust dependencies.
 - Inspector also pulls in chrono, instant, paste, rustls-pemfile, rustybuzz, ttf-parser, zbus_names, zvariant and zvariant_derive through its larger dependency graph. Prefer compatible upstream GUI updates over replacing transitive crates independently.
 
 The release maintainer owns these warnings and the following version-pinned license exceptions. They expire on 2027-03-31 UTC or at a version change, whichever comes first. The policy recipe fails at expiry. Reassess alternatives and record attribution before distribution.

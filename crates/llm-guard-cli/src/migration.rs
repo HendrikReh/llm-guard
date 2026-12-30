@@ -13,7 +13,11 @@ use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 #[derive(Debug, clap::Subcommand)]
-pub enum Command {
+pub(super) enum Command {
+    /// Show sanitized effective settings and sources without looking up credentials.
+    Show(super::ScanOverrides),
+    /// Validate the selected configuration offline.
+    Validate(super::ScanOverrides),
     /// Preview by default. Transferring keys or rolling back requires separate consent.
     Migrate {
         #[arg(long, conflicts_with_all=["apply", "rollback", "consent"])]
@@ -27,40 +31,38 @@ pub enum Command {
     },
 }
 
-pub fn general_profile(mut value: Value) -> Result<ProviderProfile> {
-    ensure!(
-        value.get("name").is_none(),
-        "use llm.provider for general configuration"
-    );
-    value["name"] = value
-        .get("provider")
-        .cloned()
-        .context("set llm.provider before migration")?;
-    let profile: ProviderProfile =
-        serde_json::from_value(value).map_err(|_| anyhow!("invalid llm configuration"))?;
-    profile.validate()?;
-    Ok(profile)
-}
+use super::configuration::general_profile;
 
-enum Format {
+pub(super) enum Format {
     Toml,
     Json,
     Yaml,
 }
 
 impl Format {
-    fn parse(&self, input: &str) -> Result<Value> {
+    pub(super) fn general(path: &Path) -> Result<Self> {
+        match path.extension().and_then(|s| s.to_str()) {
+            Some("yaml" | "yml") => Ok(Self::Yaml),
+            Some("toml") => Ok(Self::Toml),
+            Some("json") => Ok(Self::Json),
+            _ => bail!("use TOML, JSON or YAML"),
+        }
+    }
+    pub(super) fn parse(&self, input: &str) -> Result<Value> {
         let value = match self {
             Self::Toml => toml::from_str::<Value>(input).ok(),
             Self::Json => serde_json::from_str(input).ok(),
             Self::Yaml => serde_yaml::from_str(input).ok(),
         };
-        value.context("invalid migration source")
+        value.context("invalid configuration source")
     }
 
     fn render(&self, value: &Value) -> Result<String> {
         let text = match self {
-            Self::Toml => toml::to_string_pretty(value).ok(),
+            // TOML requires root scalars before tables. JSON map order cannot guarantee it.
+            Self::Toml => toml::Value::try_from(value)
+                .and_then(|v| toml::to_string_pretty(&v))
+                .ok(),
             Self::Json => serde_json::to_string_pretty(value).ok(),
             Self::Yaml => serde_yaml::to_string(value).ok(),
         }
@@ -125,6 +127,10 @@ fn plan(value: &mut Value, general: bool, id: &str, undo: bool) -> Result<Vec<En
         );
         obj.insert("keychain_account".into(), account.clone().into());
         let profile: ProviderProfile = if general {
+            ensure!(
+                record.get("provider").is_some(),
+                "set llm.provider before migration"
+            );
             general_profile(record.clone())?
         } else {
             serde_json::from_value(record.clone()).map_err(|_| anyhow!("invalid profile"))?
@@ -148,13 +154,19 @@ fn plan(value: &mut Value, general: bool, id: &str, undo: bool) -> Result<Vec<En
         });
     }
     if general {
-        general_profile(value["llm"].clone())?;
+        super::configuration::validate_replacement(value)?;
     } else {
         let normalized = if value.is_array() {
             serde_json::json!({"providers":value})
         } else {
             value.clone()
         };
+        let mut normalized = normalized;
+        if let Some(map) = normalized.as_object_mut() {
+            if let Some(version) = map.remove("schema_version") {
+                ensure!(version == 1, "unsupported profile version");
+            }
+        }
         let profiles: ProviderProfiles =
             serde_json::from_value(normalized).map_err(|_| anyhow!("invalid profiles"))?;
         profiles.validate()?;
@@ -197,7 +209,10 @@ pub fn run(
         rollback,
         consent,
         ..
-    } = command;
+    } = command
+    else {
+        bail!("expected migration command")
+    };
     ensure!(
         !(apply || rollback) || consent,
         "explicit --consent required"
@@ -207,11 +222,10 @@ pub fn run(
         (None, Some(p)) => (p, false),
         _ => bail!("specify exactly one --config or --providers-config file"),
     };
-    let format = match (general, path.extension().and_then(|s| s.to_str())) {
-        (false, _) | (true, Some("yaml" | "yml")) => Format::Yaml,
-        (true, Some("toml")) => Format::Toml,
-        (true, Some("json")) => Format::Json,
-        _ => bail!("use TOML, JSON or YAML"),
+    let format = if general {
+        Format::general(path)?
+    } else {
+        Format::Yaml
     };
     let parent = path
         .parent()

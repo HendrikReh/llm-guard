@@ -44,8 +44,8 @@ pub(super) fn validate_endpoint(value: &str, private_http: bool) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn validate(settings: &LlmSettings) -> Result<()> {
-    if let Some(seconds) = settings.timeout_secs {
+pub(super) fn validate_timeout(timeout: Option<u64>) -> Result<()> {
+    if let Some(seconds) = timeout {
         ensure!(
             seconds > 0
                 && std::time::Instant::now()
@@ -54,6 +54,11 @@ pub(super) fn validate(settings: &LlmSettings) -> Result<()> {
             "timeout_secs must be positive and representable"
         );
     }
+    Ok(())
+}
+
+pub(super) fn validate(settings: &LlmSettings) -> Result<()> {
+    validate_timeout(settings.timeout_secs)?;
     ensure!(
         settings.max_retries <= MAX_RETRIES,
         "max_retries must be 0, 1 or 2"

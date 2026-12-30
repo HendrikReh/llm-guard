@@ -76,7 +76,7 @@ fn preview_and_refused_consent_leave_no_artifacts() {
 
 #[test]
 fn reversible_without_plaintext_backup() {
-    for (name,input) in [("profiles.yaml",YAML),("general.toml","[llm]\nprovider='openai'\napi_key='synthetic-sentinel'\n[scanner]\nmax_input_bytes=50\n"),("general.json",r#"{"llm":{"provider":"openai","api_key":"synthetic-sentinel"}}"#),("general.yaml","llm:\n  provider: openai\n  api_key: synthetic-sentinel\n")]{
+    for (name,input) in [("profiles.yaml",YAML),("general.toml","schema_version=1\n[llm]\nprovider='openai'\napi_key='synthetic-sentinel'\n[scanner]\nmax_input_bytes=50\n"),("general.json",r#"{"llm":{"provider":"openai","api_key":"synthetic-sentinel"}}"#),("general.yaml","llm:\n  provider: openai\n  api_key: synthetic-sentinel\n")]{
         let dir=tempfile::tempdir().unwrap();
         let path=dir.path().join(name);
         fs::write(&path,input).unwrap();
