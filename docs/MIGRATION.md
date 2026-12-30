@@ -79,6 +79,10 @@ Run `cargo run --locked -p llm-guard-core --example extend` for the [downstream 
 
 Explicit v1 scans attach an optional `pack` identity to `ScanReport`. Prefer constructors, or add `pack: None` to legacy struct literals. Existing unversioned CLI reports keep their shape. See [manifest semantics](RULE_AUTHORING.md#pin-and-compose-v1-packs).
 
+### Trying candidate scoring
+
+Keep `scanner.scan(text)?` for legacy replay. To compare both models locally, use the same compiled scanner and call `scanner.score_v2(text)?` independently. Read `assessment.score.hundredths()` in integer hundredths and classify with `ScorePolicy::default().band(assessment.score)`. For example, 4,000 means 40 points and is medium by default. With `ScorePolicy::new(4001, 8000)?` it is low. Propagate scan errors before applying policy. See [the arithmetic and retention rules](ADR/0006-evidence.md#candidate-v2-arithmetic).
+
 ## Provider requests in source builds
 
 Use `ReviewService::new(&settings)?` and `prepare` for inspection or `review` for an explicitly authorized request. `PreparedReview::prepare` remains a convenience method. The offline provider has no outgoing request.

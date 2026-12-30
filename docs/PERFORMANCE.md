@@ -96,3 +96,13 @@ On Apple Silicon M4 Pro, Rust 1.100.1, the [calibration example](../crates/llm-g
 The regex fixture uses 21,484 bytes per rule. The 1 MiB single-regex allowance permits larger expressions, and the 32 MiB total leaves roughly 12 MiB above this 1,000-rule workload. Recheck with representative packs before changing the default importer. The keyword source ceiling bounds trie growth before construction. NFA, one-pass and DFA limits interrupt regex expansion during construction. The aggregate check uses the engines’ memory estimates before accepting each matcher.
 
 `CompiledScanner::matcher_bytes()` excludes allocator overhead, temporary compilation buffers, caller-owned detectors and per-search working memory. It does not bound process RSS. Search caches have a separate lazy DFA capacity of 256 KiB per regex. Keep the [source limits](RULE_AUTHORING.md#resource-limits-for-source-builds) and dense-scan measurements under review together.
+
+## Candidate v2 scoring
+
+On the reference M4 Pro, the warm [candidate benchmark](../crates/llm-guard-core/benches/scanner.rs) measured 11.88 µs with 10 rules, 16.32 µs with 100 and 80.92 µs with 1,000. These are exploratory Criterion point estimates from 30 samples per size. The 1,000-rule estimate had a wide interval of 67.60–97.65 µs. Use a quiet machine for comparisons.
+
+Every case scans the same 10,000 ASCII characters with 100 reconciled groups. One rule in ten uses a regex. Timings include matching, reconciliation, scoring and the retained explanations. They exclude pack compilation, the first conversion of weights, excerpt rendering and JSON. The legacy warm scan also builds masked excerpts, so the two workloads differ.
+
+```sh
+CARGO_TARGET_DIR="$PWD/target" cargo bench --locked -p llm-guard-core --features bench-internals --bench scanner -- 'candidate_v2/'
+```

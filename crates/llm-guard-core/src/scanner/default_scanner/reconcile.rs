@@ -25,6 +25,29 @@ impl CompiledScanner {
         mut emit: impl FnMut(ReconciledEvidence<'_>),
     ) -> Result<(), ScanError> {
         let c = &self.compiled;
+        let mut suppressed = Vec::new();
+        self.visit_groups(input, |span, group| {
+            let winner = group[0].1;
+            suppressed.clear();
+            suppressed.extend(group[1..].iter().map(|&(_, i)| &c.rules[i]));
+            emit(ReconciledEvidence {
+                span,
+                family: &c.families[winner],
+                winner: &c.rules[winner],
+                suppressed: &suppressed,
+            });
+            Ok(())
+        })
+    }
+
+    // Each nonempty slice contains (start, compiled rule index) pairs in winner
+    // order. Keep the merge fallible so aggregation failures stop the scan.
+    pub(super) fn visit_groups(
+        &self,
+        input: &str,
+        mut visit: impl FnMut(Span, &[(usize, usize)]) -> Result<(), ScanError>,
+    ) -> Result<(), ScanError> {
+        let c = &self.compiled;
         let mut streams = c.cursors(input, true)?;
         let mut pending = BinaryHeap::new();
         for (source, stream) in streams.iter_mut().enumerate() {
@@ -36,7 +59,6 @@ impl CompiledScanner {
         // At a given end offset each rule can match at most once. Reuse
         // both buffers so dense prompts cost O(rules) auxiliary space.
         let mut batch = Vec::new();
-        let mut suppressed = Vec::new();
         while let Some(&Reverse((end, ..))) = pending.peek() {
             batch.clear();
             while let Some(&Reverse((next, source, start, index))) = pending.peek() {
@@ -45,30 +67,22 @@ impl CompiledScanner {
                 }
                 pending.pop();
                 ByteSpan::in_text(input, (start, end)).map_err(|_| ScanError::Detector)?;
-                let rule = &c.rules[index];
-                batch.push((start, &c.families[index], rule));
+                batch.push((start, index));
                 if let Some((i, (a, b))) = streams[source].next() {
                     pending.push(Reverse((b, source, a, i)));
                 }
             }
-            batch.sort_unstable_by_key(|&(start, family, rule)| {
+            batch.sort_unstable_by_key(|&(start, i)| {
+                let rule = &c.rules[i];
                 (
                     start,
-                    family.get(),
+                    c.families[i].get(),
                     Reverse(rule.weight.abs().to_bits()),
                     &rule.id,
                 )
             });
-            for group in batch.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
-                let (start, family, winner) = group[0];
-                suppressed.clear();
-                suppressed.extend(group[1..].iter().map(|x| x.2));
-                emit(ReconciledEvidence {
-                    span: (start, end),
-                    family,
-                    winner,
-                    suppressed: &suppressed,
-                });
+            for group in batch.chunk_by(|a, b| a.0 == b.0 && c.families[a.1] == c.families[b.1]) {
+                visit((group[0].0, end), group)?;
             }
         }
         Ok(())

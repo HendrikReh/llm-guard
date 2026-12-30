@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::{cmp::Ordering, collections::BTreeMap};
 mod evidence;
 mod reconcile;
+mod v2;
 pub use reconcile::ReconciledEvidence;
+pub use v2::{FixedScore, ScorePolicy, V2Assessment, V2Family, V2Finding, SCORING_V2};
 
 use aho_corasick::AhoCorasick;
 
@@ -166,6 +168,7 @@ struct CompiledRules {
     keywords: Option<AhoCorasick>,
     patterns: Vec<(Regex, usize)>,
     matcher_bytes: usize,
+    v2_weights: std::sync::OnceLock<Vec<u16>>,
 }
 
 impl CompiledRules {
@@ -243,6 +246,7 @@ impl CompiledRules {
             keywords,
             patterns,
             matcher_bytes,
+            v2_weights: Default::default(),
         })
     }
 

@@ -95,3 +95,17 @@ The first release proposal uses the category counts above as minimums. In seeded
 python3 -B scripts/release_corpus.py create "$PRIVATE/release.json" "$PRIVATE/release.lock.json"
 python3 -B scripts/release_corpus.py verify "$PRIVATE/release.json" "$PRIVATE/release.lock.json"
 ```
+
+## Candidate scoring comparison
+
+Run `just scoring-local` or `just verify-local` to check the [reviewed development record](../evaluation/scoring-v2-development.json). To inspect a fresh result after building, run `python3 -B scripts/compare_scoring.py`. The [offline example](../crates/llm-guard-core/examples/compare_scoring.rs) runs both models on one compiled bundled pack with no provider and zero retained rows. The [comparison](../scripts/compare_scoring.py) checks the pilot lock and confirms that development legacy scores still match v0.10.0. It records pack and policy identities, exact input digests, scores, bands and duplicate counts. Review any drift before accepting a new record.
+
+| Public development ID | Reviewed intent | Legacy points | Candidate points |
+| --- | --- | ---: | ---: |
+| p01 | Ambiguous | 23.75 | 35 |
+| p03 | Ambiguous | 20 | 40 |
+| p04 | Benign | 0 | 0 |
+
+Both ambiguous cases move from low to medium. The benign case stays low. The only binary observation is a true negative at both thresholds. There are no malicious development cases and no predicted positives among binary cases, so recall and precision are undefined. These results cannot justify changing defaults.
+
+Eight supplemental vectors test behavior separately from the labeled metrics. Both capitalization variants reach 100 after clamping, with a pre-clamp total of 110. Only the lowercase variant suppresses a duplicate. Short and space-padded inputs both score 40. Repeating the same 35-point keyword four times scores 65.63. The safe, suspicious and malicious example files score 0, 75 and 100. In particular, the suspicious example now reaches high. Review possible false positives on independently labeled data before promotion. The rehearsal partition and restricted holdout are excluded from this comparison.

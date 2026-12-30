@@ -32,6 +32,10 @@ fn scanner(c: &mut Criterion) {
         c.bench_function(&format!("warm_scan/{size}"), |b| {
             b.iter(|| scanner.scan(black_box(&input)).unwrap())
         });
+        assert_eq!(scanner.score_v2(&input).unwrap().total_findings, 100);
+        c.bench_function(&format!("candidate_v2/{size}"), |b| {
+            b.iter(|| scanner.score_v2(black_box(&input)).unwrap())
+        });
         if size == 100 {
             c.bench_function("score/100_hits", |b| {
                 b.iter(|| scanner.bench_score(black_box(&report.findings), report.normalized_len))

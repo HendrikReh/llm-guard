@@ -5,7 +5,10 @@ mod scanner;
 
 pub use report::{render_report, OutputFormat};
 pub use scanner::{
-    default_scanner::{CompiledScanner, ReconciledEvidence, ScannerBuilder},
+    default_scanner::{
+        CompiledScanner, FixedScore, ReconciledEvidence, ScannerBuilder, ScorePolicy, V2Assessment,
+        V2Family, V2Finding, SCORING_V2,
+    },
     file_repository::FileRuleRepository,
     ByteSpan, Detector, EffectivePack, FamilyContribution, Finding, FindingLimit,
     FindingValidationError, InputLimit, InvalidValue, LlmVerdict, PackError, PackIdentity,

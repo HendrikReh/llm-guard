@@ -9,6 +9,10 @@ pub enum InvalidValue {
     Identifier,
     #[error("expected a finite number in 0..=100")]
     Range,
+    #[error("expected 0..=10000 hundredths of a point")]
+    FixedRange,
+    #[error("expected medium < high within 0..=10000 hundredths")]
+    FixedThresholds,
     #[error("invalid UTF-8 byte span")]
     Span,
     #[error("expected medium < high within 0..=100")]

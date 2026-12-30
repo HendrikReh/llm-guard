@@ -50,7 +50,7 @@ fmt-check-local:
     cargo fmt --manifest-path inspector/Cargo.toml -- --check
 
 # Run the full local verification sequence.
-verify-local: fmt-check-local evaluation-local check-local clippy-local test-local
+verify-local: fmt-check-local evaluation-local scoring-local check-local clippy-local test-local
 
 # Validate the public synthetic labeling pilot without accessing any private corpus.
 evaluation-local:
@@ -58,6 +58,11 @@ evaluation-local:
     python3 -B scripts/test_evaluation.py
     python3 -B scripts/test_metrics.py
     python3 -B scripts/test_corpus.py
+
+# Compare both models using public development data, without any model provider.
+scoring-local:
+    CARGO_TARGET_DIR="{{root_target}}" cargo build --locked -p llm-guard-core --example compare_scoring
+    python3 -B scripts/compare_scoring.py --check
 
 # Run Cargo benchmark targets in the workspace.
 bench-local:

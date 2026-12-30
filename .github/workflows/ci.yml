@@ -65,6 +65,8 @@ jobs:
           python3 -B scripts/test_evaluation.py
           python3 -B scripts/test_metrics.py
           python3 -B scripts/test_corpus.py
+          cargo build --locked -p llm-guard-core --example compare_scoring
+          python3 -B scripts/compare_scoring.py --check
           python3 -m pip install zensical==0.1.4
       - name: Build and verify Pages, the documentation portal and Rust API
         run: |
