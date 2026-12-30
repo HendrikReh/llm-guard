@@ -100,6 +100,10 @@ impl ProviderProfile {
             "provide a profile name without leading or trailing whitespace"
         );
         let kind = ProviderKind::from_provider(self.provider_name())?;
+        ensure!(
+            !self.name.eq_ignore_ascii_case("noop") || kind == ProviderKind::Noop,
+            "the profile name noop is reserved for the offline provider"
+        );
         ensure!(kind != ProviderKind::Rig, "choose a specific provider");
         ensure!(
             self.timeout_secs != Some(0),
@@ -144,7 +148,10 @@ impl ProviderProfile {
         self.validate()?;
         values.insert("LLM_GUARD_PROVIDER".into(), self.provider_name().into());
         let kind = ProviderKind::from_provider(self.provider_name())?;
-        if let Some(key) = &self.api_key_env {
+        if kind == ProviderKind::Noop {
+            // An offline profile must never resolve a configured credential.
+            values.remove("LLM_GUARD_API_KEY");
+        } else if let Some(key) = &self.api_key_env {
             let secret = env::var(key)
                 .ok()
                 .filter(|s| !s.trim().is_empty())

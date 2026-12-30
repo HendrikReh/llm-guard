@@ -855,6 +855,31 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn editor_rejects_live_provider_named_noop(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("providers.yaml");
+        let (handle, view) = cx.update(|cx| {
+            crate::init_app(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Inspector::new(None, config.clone(), window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("providers", cx);
+            window.click(("preset", 0usize), cx);
+            let name = view.read(cx).providers.form.fields[0].clone();
+            name.update(cx, |field, cx| field.set_value("NoOp", window, cx));
+            window.click("save-profile", cx);
+            assert!(view.read(cx).providers.status.contains("reserved"));
+            assert!(view.read(cx).providers.active().is_none());
+            assert!(!config.exists());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn edit_reload_and_delete_named_profiles(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("providers.yaml");
