@@ -269,6 +269,7 @@ impl PreparedReview {
 
 #[cfg(test)]
 mod tests {
+    mod direct_http;
     use super::*;
     use crate::llm::{MAX_PROVIDER_EXCERPT_CHARS, MAX_PROVIDER_FINDINGS};
     use crate::scanner::{Finding, ScoreBreakdown};
