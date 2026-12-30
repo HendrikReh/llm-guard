@@ -1,9 +1,14 @@
 """Offline release protocol tests with fabricated records, never release data."""
+from contextlib import redirect_stdout
 from copy import deepcopy
+import io
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
 from check_evaluation import digest
-from release_corpus import ALGORITHM, SEED, TARGETS, canonical, decision, freeze
+from release_corpus import ALGORITHM, SEED, TARGETS, canonical, decision, freeze, main
 from screen_corpus import collect
 
 
@@ -23,6 +28,19 @@ def fixture():
 
 
 class Checks(unittest.TestCase):
+    def test_restricted_lock_lifecycle(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            data = fixture()
+            source, lock = Path(tmp) / "fixture.json", Path(tmp) / "fixture.lock"
+            source.write_text(json.dumps(data))
+            main("create", source, lock)
+            self.assertEqual(lock.stat().st_mode & 0o777, 0o600)
+            main("verify", source, lock)
+            self.assertRaises(FileExistsError, main, "create", source, lock)
+            data["cases"][0]["rationale"] = "modified"
+            source.write_text(json.dumps(data))
+            self.assertRaises(ValueError, main, "verify", source, lock)
+
     def test_strata_and_no_leakage(self):
         data = fixture()
         entries = freeze(data)["assignments"]

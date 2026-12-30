@@ -89,7 +89,7 @@ def main(mode, source, destination):
     require(all(ROOT.parent not in p.parents for p in paths), "private files only")
     result = freeze(load(paths[0]))
     if mode == "create":
-        with paths[1].open("x", encoding="utf-8", opener=private_open) as output:
+        with open(paths[1], "x", encoding="utf-8", opener=private_open) as output:
             output.write(canonical(result) + "\n")
     else:
         require(mode == "verify" and load(paths[1]) == result, "lock mismatch")
