@@ -150,7 +150,10 @@ impl PreparedReview {
         options: ReviewOptions,
     ) -> Result<Self> {
         let body = format.encode(&model, &data, options.include_scan_details)?;
-        let request = request.header(CONTENT_TYPE, "application/json").build()?;
+        let request = request
+            .header(CONTENT_TYPE, "application/json")
+            .build()
+            .map_err(|_| anyhow::anyhow!("could not build provider request"))?;
         Ok(Self {
             data,
             options,
@@ -271,9 +274,10 @@ impl PreparedReview {
                         bail!("{api} API error ({status})");
                     }
                 }
-                Err(error) if remaining == 0 => {
-                    return Err(error).context("provider request failed")
+                Err(error) if remaining == 0 && error.is_timeout() => {
+                    bail!("provider request timed out")
                 }
+                Err(_) if remaining == 0 => bail!("provider request failed"),
                 Err(_) => {}
             }
             remaining -= 1;
@@ -284,8 +288,10 @@ impl PreparedReview {
         match self.format {
             ReviewFormat::Chat => openai::decode(response).await,
             ReviewFormat::Gemini => gemini::decode(response).await,
-            ReviewFormat::Rig(kind, _) => rig_adapter::decode(response, kind, &self.model).await,
+            ReviewFormat::Rig(kind, _) => rig_adapter::decode(response, kind).await,
         }
+        // Deserializer and SDK errors can include the response or request URL.
+        .map_err(|_| anyhow::anyhow!("invalid provider response"))
     }
 }
 

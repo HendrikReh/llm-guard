@@ -5,10 +5,9 @@ use anyhow::{anyhow, bail, Context, Result};
 use async_trait::async_trait;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::env;
 use std::time::Duration;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GeminiClient {
     http: Client,
     url: String,
@@ -16,6 +15,14 @@ pub struct GeminiClient {
     api_key: String,
     max_retries: u32,
     review: super::ReviewOptions,
+}
+
+impl std::fmt::Debug for GeminiClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GeminiClient")
+            .field("max_retries", &self.max_retries)
+            .finish_non_exhaustive()
+    }
 }
 
 impl GeminiClient {
@@ -97,14 +104,6 @@ pub(super) async fn decode(response: reqwest::Response) -> Result<LlmVerdict> {
         .await
         .context("failed to parse Gemini response")?;
 
-    // Always log raw response when debug is enabled
-    if debug_enabled() {
-        tracing::warn!(
-            "gemini raw response: {}",
-            serde_json::to_string_pretty(&message).unwrap_or_default()
-        );
-    }
-
     let content = message
         .candidates
         .into_iter()
@@ -112,11 +111,6 @@ pub(super) async fn decode(response: reqwest::Response) -> Result<LlmVerdict> {
         .filter_map(|part| part.text)
         .next()
         .ok_or_else(|| anyhow!("Gemini response missing message content"))?;
-
-    // Log extracted content when debug is enabled
-    if debug_enabled() {
-        tracing::warn!("gemini extracted content: {}", content);
-    }
 
     let verdict: ModelVerdict =
         serde_json::from_str(&content).context("expected JSON verdict from Gemini response")?;
@@ -126,10 +120,6 @@ pub(super) async fn decode(response: reqwest::Response) -> Result<LlmVerdict> {
         rationale: verdict.rationale,
         mitigation: verdict.mitigation,
     })
-}
-
-fn debug_enabled() -> bool {
-    matches!(env::var("LLM_GUARD_DEBUG"), Ok(val) if !val.is_empty() && val != "0")
 }
 
 #[derive(Serialize)]
@@ -158,22 +148,22 @@ struct GeminiRequestPart {
     text: Option<String>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 struct GeminiResponse {
     candidates: Vec<GeminiCandidate>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 struct GeminiCandidate {
     content: GeminiResponseContent,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 struct GeminiResponseContent {
     parts: Vec<GeminiResponsePart>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 struct GeminiResponsePart {
     #[serde(default)]
     text: Option<String>,

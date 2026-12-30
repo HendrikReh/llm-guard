@@ -21,3 +21,4 @@ predicates = "3"
 tempfile = "3"
 once_cell.workspace = true
 proptest = { version = "1", default-features = false, features = ["std"] }
+httpmock = "0.7"

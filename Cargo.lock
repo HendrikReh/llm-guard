@@ -1494,6 +1494,7 @@ dependencies = [
  "assert_cmd",
  "clap",
  "config",
+ "httpmock",
  "llm-guard-core",
  "once_cell",
  "predicates",

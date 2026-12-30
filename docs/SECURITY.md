@@ -16,7 +16,7 @@ A quote, a code sample or a training document can trigger the rules. A harmful p
 | Inspector | The editor and up to five recent scans stay in memory. **Validate** and the [editable preview](INSPECTOR.md#review-a-request-before-sending) run locally. **Confirm & send** shares the reviewed excerpt. **Include scan details** starts at the saved profile default and can be changed for one request. Cancel or Escape discards the draft. |
 | CLI `scan` | The CLI reads UTF-8 input into memory and writes a report to stdout. The default input limit is 1,000,000 bytes. |
 | `scan --tail` | The CLI also keeps the last snapshot in memory to skip repeats. |
-| `--with-llm --provider noop` | The built-in adapter runs locally. A profile of this name can select a live provider. |
+| `--with-llm --provider noop` | The built-in adapter runs locally. Only v0.10.0 permits a profile of this name to select a live provider. |
 | `--with-llm` with a live provider | The CLI applies the profile’s `max_excerpt_chars`, `max_findings` and `include_scan_details` settings without a preview. Live calls can incur charges. |
 | `health` | Sends a synthetic probe. Select one provider when sharing an environment key across profiles. Use `--dry-run` to stop after client construction. |
 
@@ -26,7 +26,7 @@ The score and risk band reflect the full scan. Rule IDs, spans and weights can d
 
 The scanner matches the original input. It masks common email addresses, bearer credentials, key prefixes and labeled secrets before extracting local report windows or provider excerpts. Each masked byte becomes an asterisk to preserve byte offsets. Local excerpts contain up to 240 characters. This is best-effort masking. Secrets in unrecognized formats can remain visible, and the mask reveals the original byte length.
 
-Avoid sensitive prompts, especially in the browser demo, live requests and logs. Review JSON reports before sharing them. Debug mode can log raw provider responses to stderr. Model text can repeat prompt content and should be treated as untrusted.
+Avoid sensitive prompts, especially in the browser demo, live requests and logs. Review JSON reports before sharing them. In v0.10.0 debug mode can log raw provider responses to stderr. Source builds omit provider payloads from diagnostics, filter SDK tracing in the CLI and omit keys, endpoints and model names from Rust client and settings debug output. Successful scan reports can still include masked excerpts and model verdicts. Model text can repeat prompt content and should be treated as untrusted.
 
 ## Configuration and trust
 

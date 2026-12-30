@@ -135,8 +135,8 @@ cargo run --bin llm-guard-cli -- health --providers-config llm_providers.yaml --
 # Dry-run configuration validation (no external API calls)
 cargo run --bin llm-guard-cli -- health --providers-config llm_providers.yaml --dry-run
 
-# Add --debug to emit raw provider payloads when parsing fails
-cargo run --bin llm-guard-cli -- health --providers-config llm_providers.yaml --provider anthropic --debug
+# Show provider type and whether the probe would make a live call
+cargo run --bin llm-guard-cli -- health --providers-config llm_providers.yaml --provider anthropic --debug --dry-run
 ```
 
 ### Selective Test Execution
@@ -245,6 +245,7 @@ Run `cargo test -p llm-guard-core --lib` and `cargo test -p llm-guard-cli --bin 
 **Key Files:**
 - `tests/scan.rs` — packaged examples, custom rules, input limits and JSON output
 - `tests/health.rs` — provider diagnostics (`health` subcommand)
+- `tests/diagnostics.rs` — synthetic credentials and prompts in successful, malformed and failed loopback responses. Check both output streams with `--debug` and verbose tracing. Run `just test-local` to include loopback tests.
 - `tests/scan_llm.rs` — configuration precedence + noop LLM verdicts
 
 **Run:**

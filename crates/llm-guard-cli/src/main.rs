@@ -18,7 +18,7 @@ use tokio::{
     signal,
     time::sleep,
 };
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{filter::filter_fn, prelude::*, EnvFilter};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -44,7 +44,7 @@ struct Cli {
     #[arg(long, value_name = "BYTES", global = true)]
     max_input_bytes: Option<usize>,
 
-    /// Enable verbose diagnostics (including raw provider payloads on errors).
+    /// Enable diagnostic metadata on stderr without provider payloads.
     #[arg(long, global = true)]
     debug: bool,
 
@@ -405,13 +405,8 @@ async fn main() {
 }
 
 async fn run() -> Result<i32> {
-    init_tracing();
     let cli = Cli::parse();
-    if cli.debug {
-        env::set_var("LLM_GUARD_DEBUG", "1");
-    } else {
-        env::remove_var("LLM_GUARD_DEBUG");
-    }
+    init_tracing(cli.debug);
     let rules = match &cli.rules_dir {
         Some(dir) => FileRuleRepository::new(dir),
         None => FileRuleRepository::bundled(),
@@ -490,7 +485,7 @@ fn apply_config_overrides(config_path: Option<&PathBuf>) -> Result<()> {
     let settings = Config::builder()
         .add_source(config::File::from(path.as_path()))
         .build()
-        .context("failed to load configuration file")?;
+        .map_err(|_| anyhow!("failed to load configuration file {}", path.display()))?;
 
     maybe_set_env(
         "LLM_GUARD_PROVIDER",
@@ -817,7 +812,7 @@ async fn run_health(
             Ok(()) => println!("  ok"),
             Err(err) => {
                 failed = true;
-                eprintln!("  failed: {err:#}");
+                eprintln!("  failed: {err}");
             }
         }
     }
@@ -830,13 +825,14 @@ async fn check_provider(
     perform_call: bool,
 ) -> Result<()> {
     let settings = provider.cli_settings()?;
+    tracing::debug!(provider = ?settings.provider_kind()?, live = perform_call, "checking provider");
     let client = build_client(&settings)?;
     if perform_call {
         let report = dummy_report();
         let _ = client
             .enrich("Health check probe", &report)
             .await
-            .context("LLM enrich call failed")?;
+            .map_err(|_| anyhow!("provider request failed"))?;
     }
 
     Ok(())
@@ -852,11 +848,19 @@ fn dummy_report() -> ScanReport {
     )
 }
 
-fn init_tracing() {
-    let env_filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,tokio=warn"));
-    let _ = tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_env_filter(env_filter)
+fn init_tracing(debug: bool) {
+    // Third-party trace events can contain headers, URLs or entire prompts.
+    let application = filter_fn(|metadata| {
+        matches!(
+            metadata.target().split("::").next(),
+            Some("llm_guard_cli" | "llm_guard_core")
+        )
+    });
+    let env_filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new(if debug { "debug" } else { "info" }));
+    let _ = tracing_subscriber::registry()
+        .with(application)
+        .with(env_filter)
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
         .try_init();
 }

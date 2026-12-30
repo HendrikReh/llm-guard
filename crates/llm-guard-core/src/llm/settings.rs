@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 
 /// Environment-driven configuration required for LLM adapters.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LlmSettings {
     pub provider: String,
     pub api_key: String,
@@ -20,6 +20,16 @@ pub struct LlmSettings {
     /// Maximum number of findings to share when scan details are included.
     pub max_findings: usize,
     pub api_version: Option<String>,
+}
+
+impl std::fmt::Debug for LlmSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LlmSettings")
+            .field("provider", &self.provider_kind().ok())
+            .field("timeout_secs", &self.timeout_secs)
+            .field("max_retries", &self.max_retries)
+            .finish_non_exhaustive()
+    }
 }
 
 impl LlmSettings {
@@ -128,6 +138,33 @@ mod tests {
     fn with_env_lock<F: FnOnce()>(func: F) {
         let _guard = ENV_LOCK.lock().unwrap();
         func();
+    }
+
+    #[test]
+    fn debug_omits_credentials_and_free_text() {
+        use crate::llm::{AnthropicClient, AzureOpenAiClient, GeminiClient};
+
+        let settings = LlmSettings::from_map(HashMap::from([
+            (LlmSettings::PROVIDER_ENV.into(), "azure".into()),
+            (LlmSettings::API_KEY_ENV.into(), "secret-sentinel".into()),
+            (LlmSettings::MODEL_ENV.into(), "model-sentinel".into()),
+            (
+                LlmSettings::ENDPOINT_ENV.into(),
+                "https://example.invalid/path-sentinel".into(),
+            ),
+        ]))
+        .unwrap();
+        let anthropic = AnthropicClient::new(&settings).unwrap();
+        let azure = AzureOpenAiClient::new(&settings).unwrap();
+        let gemini = GeminiClient::new(&settings).unwrap();
+        for value in [
+            &settings as &dyn std::fmt::Debug,
+            &anthropic,
+            &azure,
+            &gemini,
+        ] {
+            assert!(!format!("{value:#?}").contains("sentinel"));
+        }
     }
 
     #[test]

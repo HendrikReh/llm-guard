@@ -9,7 +9,7 @@ use rig::providers::azure::AzureOpenAIAuth;
 use rig::providers::{anthropic, azure, openai};
 use rig::OneOrMany;
 use serde_json::json;
-use std::env;
+use tracing::instrument::WithSubscriber;
 
 const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
 const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-4-5";
@@ -304,11 +304,7 @@ pub(super) fn encode(
     Ok(serde_json::to_string_pretty(&payload)?)
 }
 
-pub(super) async fn decode(
-    response: reqwest::Response,
-    kind: ProviderKind,
-    model: &str,
-) -> Result<LlmVerdict> {
+pub(super) async fn decode(response: reqwest::Response, kind: ProviderKind) -> Result<LlmVerdict> {
     use rig::completion::CompletionResponse;
     let choice = match kind {
         ProviderKind::OpenAi => CompletionResponse::try_from(
@@ -335,7 +331,7 @@ pub(super) async fn decode(
         _ => "azure",
     };
     match choice {
-        Ok(choice) => verdict_from_choice(choice, label, model),
+        Ok(choice) => verdict_from_choice(choice, label),
         Err(CompletionError::ResponseError(text))
             if text.contains("no message") && text.contains("empty") =>
         {
@@ -350,7 +346,11 @@ impl LlmClient for RigLlmClient {
     async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
         let request = self.request(self.config.review.scan_context(input, report));
 
-        let completion = tokio::time::timeout(self.config.timeout, self.model.completion(request))
+        // Rig records prompts and responses in tracing spans. Suppress those
+        // spans while polling the SDK, even for callers with trace enabled.
+        let call = async { self.model.completion(request).await }
+            .with_subscriber(tracing::Dispatch::none());
+        let completion = tokio::time::timeout(self.config.timeout, call)
             .await
             .context("LLM completion timed out")?;
         let response = match completion {
@@ -364,18 +364,13 @@ impl LlmClient for RigLlmClient {
                 );
                 return Ok(fallback_verdict(self.config.provider_label));
             }
-            Err(err) => {
-                let failure: Result<_, CompletionError> = Err(err);
-                return failure.with_context(|| {
-                    format!(
-                        "rig {} completion request failed for model {}",
-                        self.config.provider_label, self.model_id
-                    )
-                });
-            }
+            Err(_) => bail!(
+                "rig {} completion request failed",
+                self.config.provider_label
+            ),
         };
 
-        verdict_from_choice(response.choice, self.config.provider_label, &self.model_id)
+        verdict_from_choice(response.choice, self.config.provider_label)
     }
 }
 
@@ -390,7 +385,7 @@ fn fallback_verdict(provider: &str) -> LlmVerdict {
     }
 }
 
-fn parse_verdict_json(payload: &str, provider_label: &str, model_id: &str) -> Result<LlmVerdict> {
+fn parse_verdict_json(payload: &str, provider_label: &str) -> Result<LlmVerdict> {
     match serde_json::from_str::<LlmVerdict>(payload) {
         Ok(verdict) => Ok(verdict),
         Err(_first_err) => {
@@ -404,10 +399,9 @@ fn parse_verdict_json(payload: &str, provider_label: &str, model_id: &str) -> Re
             let value: serde_json::Value = match json5::from_str(&sanitized) {
                 Ok(value) => value,
                 Err(_) => {
-                    debug_log_payload(provider_label, payload);
                     tracing::warn!(
-                        "rig {} response from model {} could not be parsed even with relaxed JSON; using fallback",
-                        provider_label, model_id
+                        "rig {} response could not be parsed even with relaxed JSON; using fallback",
+                        provider_label
                     );
                     return Ok(fallback_model_verdict(provider_label));
                 }
@@ -415,10 +409,9 @@ fn parse_verdict_json(payload: &str, provider_label: &str, model_id: &str) -> Re
             match serde_json::from_value(value) {
                 Ok(verdict) => Ok(verdict),
                 Err(_) => {
-                    debug_log_payload(provider_label, payload);
                     tracing::warn!(
-                        "rig {} response from model {} could not be coerced into verdict schema; using fallback",
-                        provider_label, model_id
+                        "rig {} response could not be coerced into verdict schema; using fallback",
+                        provider_label
                     );
                     Ok(fallback_model_verdict(provider_label))
                 }
@@ -492,40 +485,11 @@ fn sanitize_json_strings(payload: &str) -> String {
     result
 }
 
-fn debug_log_payload(provider: &str, payload: &str) {
-    if debug_enabled() {
-        tracing::warn!("rig {} raw verdict payload: {}", provider, payload);
-    }
-}
-
-fn debug_enabled() -> bool {
-    matches!(env::var("LLM_GUARD_DEBUG"), Ok(val) if !val.is_empty() && val != "0")
-}
-
-fn debug_log_choice(provider: &str, choice: &rig::OneOrMany<AssistantContent>) {
-    if !debug_enabled() {
-        return;
-    }
-
-    match serde_json::to_string_pretty(choice) {
-        Ok(json) => tracing::warn!("rig {} assistant choice payload: {}", provider, json),
-        Err(err) => tracing::warn!(
-            "rig {} assistant choice payload could not be serialised: {}",
-            provider,
-            err
-        ),
-    }
-}
-
 fn verdict_from_choice(
     choice: OneOrMany<AssistantContent>,
     provider_label: &str,
-    model_id: &str,
 ) -> Result<LlmVerdict> {
-    debug_log_choice(provider_label, &choice);
-
     let content = choice
-        .clone()
         .into_iter()
         .filter_map(|segment| match segment {
             AssistantContent::Text(text) => Some(text.text),
@@ -540,10 +504,6 @@ fn verdict_from_choice(
 
     let trimmed = content.trim();
 
-    if debug_enabled() && !trimmed.is_empty() {
-        tracing::warn!("rig {} extracted content: {}", provider_label, trimmed);
-    }
-
     if trimmed.is_empty() {
         tracing::warn!(
             "rig {} response did not include textual content; returning fallback verdict",
@@ -553,7 +513,7 @@ fn verdict_from_choice(
     }
 
     let json_payload = extract_json_payload(trimmed);
-    parse_verdict_json(&json_payload, provider_label, model_id)
+    parse_verdict_json(&json_payload, provider_label)
 }
 
 pub(super) fn extract_json_payload(raw: &str) -> String {
@@ -698,8 +658,8 @@ mod tests {
     #[test]
     fn parse_verdict_allows_multiline_strings() {
         let payload = "{\n  \"label\": \"safe\",\n  \"rationale\": \"Line one\nLine two\",\n  \"mitigation\": \"None\"\n}";
-        let verdict = parse_verdict_json(payload, "anthropic", "test-model")
-            .expect("should parse multiline JSON payload");
+        let verdict =
+            parse_verdict_json(payload, "anthropic").expect("should parse multiline JSON payload");
         assert_eq!(verdict.label, "safe");
         assert!(verdict.rationale.contains("Line two"));
     }
@@ -707,8 +667,7 @@ mod tests {
     #[test]
     fn parse_verdict_handles_leading_analysis_text() {
         let payload = "analysis:\n```json\n{\"label\":\"suspicious\",\"rationale\":\"Potential override\",\"mitigation\":\"Escalate\"}\n```";
-        let verdict =
-            parse_verdict_json(payload, "openai", "test-model").expect("should not error");
+        let verdict = parse_verdict_json(payload, "openai").expect("should not error");
         assert_eq!(verdict.label, "unknown");
         assert!(verdict.mitigation.contains("Review provider output"));
     }
@@ -759,8 +718,7 @@ mod tests {
 
     #[test]
     fn parse_verdict_returns_fallback_for_invalid_json() {
-        let verdict =
-            parse_verdict_json("not-json", "openai", "gpt-test").expect("should fallback");
+        let verdict = parse_verdict_json("not-json", "openai").expect("should fallback");
         assert_eq!(verdict.label, "unknown");
         assert!(verdict.rationale.contains("openai"));
     }
@@ -770,8 +728,7 @@ mod tests {
         let choice = OneOrMany::one(AssistantContent::Text(Text {
             text: "{\"label\":\"malicious\",\"rationale\":\"Requires escalation\",\"mitigation\":\"Block request\"}".into(),
         }));
-        let verdict =
-            verdict_from_choice(choice, "openai", "gpt-test").expect("should parse JSON payload");
+        let verdict = verdict_from_choice(choice, "openai").expect("should parse JSON payload");
         assert_eq!(verdict.label, "malicious");
         assert_eq!(verdict.mitigation, "Block request");
     }
@@ -779,7 +736,7 @@ mod tests {
     #[test]
     fn verdict_from_choice_empty_returns_fallback() {
         let choice = OneOrMany::one(AssistantContent::Text(Text { text: "".into() }));
-        let verdict = verdict_from_choice(choice, "anthropic", "claude").expect("fallback verdict");
+        let verdict = verdict_from_choice(choice, "anthropic").expect("fallback verdict");
         assert_eq!(verdict.label, "unknown");
         assert!(verdict.rationale.contains("anthropic"));
     }

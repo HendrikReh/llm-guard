@@ -7,13 +7,21 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::time::sleep;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AzureOpenAiClient {
     http: Client,
     url: String,
     api_key: String,
     max_retries: u32,
     review: super::ReviewOptions,
+}
+
+impl std::fmt::Debug for AzureOpenAiClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AzureOpenAiClient")
+            .field("max_retries", &self.max_retries)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AzureOpenAiClient {
@@ -87,10 +95,9 @@ impl LlmClient for AzureOpenAiClient {
 
             let response = match response {
                 Ok(resp) => resp,
-                Err(err) => {
+                Err(_) => {
                     if attempt >= self.max_retries {
-                        return Err(err)
-                            .context("failed to call Azure OpenAI chat completions API");
+                        bail!("failed to call Azure OpenAI chat completions API");
                     }
                     sleep(backoff).await;
                     backoff = (backoff * 2).min(Duration::from_secs(5));
@@ -113,7 +120,7 @@ impl LlmClient for AzureOpenAiClient {
             let chat: ChatCompletionResponse = response
                 .json()
                 .await
-                .context("failed to parse Azure OpenAI response")?;
+                .map_err(|_| anyhow!("failed to parse Azure OpenAI response"))?;
             let content = chat
                 .choices
                 .into_iter()
@@ -121,7 +128,7 @@ impl LlmClient for AzureOpenAiClient {
                 .ok_or_else(|| anyhow!("Azure OpenAI response missing message content"))?;
 
             let verdict: ModelVerdict = serde_json::from_str(&content)
-                .context("expected JSON verdict from Azure OpenAI response")?;
+                .map_err(|_| anyhow!("expected JSON verdict from Azure OpenAI response"))?;
 
             return Ok(LlmVerdict {
                 label: verdict.label,

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::time::sleep;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AnthropicClient {
     http: Client,
     url: String,
@@ -15,6 +15,14 @@ pub struct AnthropicClient {
     model: String,
     max_retries: u32,
     review: super::ReviewOptions,
+}
+
+impl std::fmt::Debug for AnthropicClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AnthropicClient")
+            .field("max_retries", &self.max_retries)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AnthropicClient {
@@ -73,9 +81,9 @@ impl LlmClient for AnthropicClient {
 
             let response = match response {
                 Ok(resp) => resp,
-                Err(err) => {
+                Err(_) => {
                     if attempt >= self.max_retries {
-                        return Err(err).context("failed to call Anthropic messages API");
+                        bail!("failed to call Anthropic messages API");
                     }
                     sleep(backoff).await;
                     backoff = (backoff * 2).min(Duration::from_secs(5));
@@ -98,7 +106,7 @@ impl LlmClient for AnthropicClient {
             let message: AnthropicResponse = response
                 .json()
                 .await
-                .context("failed to parse Anthropic response")?;
+                .map_err(|_| anyhow!("failed to parse Anthropic response"))?;
             let content = message
                 .content
                 .into_iter()
@@ -106,7 +114,7 @@ impl LlmClient for AnthropicClient {
                 .ok_or_else(|| anyhow!("Anthropic response missing message content"))?;
 
             let verdict: ModelVerdict = serde_json::from_str(&content)
-                .context("expected JSON verdict from Anthropic response")?;
+                .map_err(|_| anyhow!("expected JSON verdict from Anthropic response"))?;
 
             return Ok(LlmVerdict {
                 label: verdict.label,
