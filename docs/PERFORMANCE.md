@@ -30,3 +30,21 @@ Generate ordinary text by repeating `ordinary` plus one ASCII space, dense text 
 ## Gates and investigation targets
 
 Require p95 CLI startup below 50 ms, p95 10,000-character CLI scans below 100 ms and maximum RSS below 50,000,000 bytes for the default pack and CLI settings across the 1 MB qualification scenarios. Check both human and JSON reporting. Timing goals for investigation are startup and 10K below 20 ms, warm core 10K below 1 ms, 1 MB CLI below 100 ms, repeated WASM below 10 ms and peak RSS below 30 MB. Assess UI stalls separately. These tighter goals remain provisional.
+
+## Release CLI measurement at a66b0e3
+
+Run `CARGO_TARGET_DIR="$PWD/target" cargo build --locked --release -p llm-guard-cli` from the checkout root and then `python3 scripts/bench_cli.py`. Use a fresh release build from the recorded revision. The script writes `target/cli-baseline.json`. Use `--runs 1` for a smoke check or `--output PATH` to retain evidence. The [reference run](performance/cli-a66b0e3.json) covers 48 combinations on the reference M4 Pro with AC power and no competing build. Drive link speed and die temperature were not recorded.
+
+Each case saves the first process as `cold`, discards one warm-up, then records 30 fresh processes. System caches are not flushed. Each pair is elapsed nanoseconds and child peak resident bytes from macOS wait4. Timing ends after stdout drains and the process exits. The parent checks the first report and compares subsequent bytes and exit codes outside the timed interval. No provider settings are inherited. All inputs are synthetic.
+
+| stdin case | Median ms | p95 ms | Peak RSS MB | Output bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Empty JSON | 7.01 | 7.93 | 10.16 | 268 |
+| 10K ordinary JSON | 6.07 | 6.90 | 9.85 | 272 |
+| 10K Unicode scalars JSON | 7.44 | 8.26 | 9.96 | 272 |
+| 10K dense JSON | 7.94 | 8.62 | 10.67 | 340,959 |
+| 1 MB ordinary JSON | 13.40 | 14.24 | 10.80 | 274 |
+| 1 MB dense JSON | 74.18 | 75.70 | 91.80 | 34,597,227 |
+| 1 MB dense human | 91.74 | 94.12 | 79.28 | 22,596,872 |
+
+The dense JSON case reproduces the original 125,000 matches and output size. Both formats exceed the 50 MB memory gate. Keep this baseline for bounded-retention comparisons.
