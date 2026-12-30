@@ -29,3 +29,12 @@ futures = "0.3"
 httpmock = "0.7"
 proptest = { version = "1", default-features = false, features = ["std"] }
 insta = { version = "1", features = ["json"] }
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+
+[features]
+bench-internals = []
+
+[[bench]]
+name = "scanner"
+harness = false
+required-features = ["bench-internals"]

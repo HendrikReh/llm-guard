@@ -48,3 +48,19 @@ Each case saves the first process as `cold`, discards one warm-up, then records 
 | 1 MB dense human | 91.74 | 94.12 | 79.28 | 22,596,872 |
 
 The dense JSON case reproduces the original 125,000 matches and output size. Both formats exceed the 50 MB memory gate. Keep this baseline for bounded-retention comparisons.
+
+## Scanner and WASM measurements on the M4 Pro
+
+Run `CARGO_NET_OFFLINE=true just bench-local` after fetching locked dependencies. The root workspace enables the `bench-internals` feature only for explicit feature builds such as this recipe. Criterion 0.8 is a development dependency, with default features disabled. The [30-sample measurements](performance/criterion-m4-pro.json) use a 300 ms warm-up and a one-second target per case. Each observation contains an iteration count and elapsed nanoseconds. Compare like-for-like builds and repeat longer runs for release decisions.
+
+The synthetic packs are 90% literals and 10% regexes. Each matches the same 100 spans in 10,000 ASCII characters. Preparation clones the in-memory rules and compiles both matchers. Matching includes excerpt creation, masking, sorting and validation. Warm scans add counting and scoring. Rendering uses an existing report.
+
+| Rules | Preparation | Matching | Warm scan |
+| ---: | ---: | ---: | ---: |
+| 10 | 57.48 µs | 42.54 µs | 47.29 µs |
+| 100 | 516.98 µs | 44.47 µs | 48.71 µs |
+| 1,000 | 5.17 ms | 66.91 µs | 71.76 µs |
+
+For the 100-rule pack, scoring existing findings took 3.60 µs. Human rendering took 45.11 µs, pretty JSON 16.87 µs and JSON Lines 11.77 µs. These are Criterion point estimates. The synthetic pack differs from the bundled CLI rules.
+
+Build Pages with the Rust toolchain that has the WASM target installed, then run `node scripts/bench_wasm.mjs`. The [Node 22 run](performance/wasm-m4-pro.json) loaded 1,328,118 WASM bytes from disk. Initialization took 15.30 ms excluding disk I/O. The first ordinary scan took 12.11 ms. Each 4,096-scalar case records its first scan separately, skips one warm-up and measures 30 scans including JSON generation. Repeated p95 was 3.05 ms ordinary, 2.66 ms Unicode and 3.11 ms dense. These include the current per-call scanner construction and exclude browser rendering and asset downloads.

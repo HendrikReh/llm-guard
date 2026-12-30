@@ -99,6 +99,61 @@ impl<R: RuleRepository> DefaultScanner<R> {
         });
     }
 
+    fn find(compiled: &CompiledRules, input: &str) -> Result<Vec<Finding>> {
+        let mut findings = Vec::new();
+        let masked = once_cell::unsync::Lazy::new(|| crate::privacy::mask_sensitive(input));
+
+        if let Some((automaton, keyword_rules)) = &compiled.keywords {
+            trace!(count = keyword_rules.len(), "scanning keyword rules");
+            for mat in automaton.find_iter(input) {
+                let pattern_idx = mat.pattern();
+                if let Some(rule) = keyword_rules.get(pattern_idx.as_usize()) {
+                    let span = (mat.start(), mat.end());
+                    Self::push_finding(&mut findings, &masked, rule, span);
+                }
+            }
+        }
+
+        for (regex, rule) in &compiled.patterns {
+            trace!(rule_id = %rule.id, "scanning regex rule");
+            for capture in regex.find_iter(input) {
+                let span = (capture.start(), capture.end());
+                Self::push_finding(&mut findings, &masked, rule, span);
+            }
+        }
+
+        findings.sort_by(|a, b| {
+            b.weight
+                .partial_cmp(&a.weight)
+                .unwrap_or(Ordering::Equal)
+                .then_with(|| a.span.0.cmp(&b.span.0))
+                .then_with(|| a.rule_id.cmp(&b.rule_id))
+        });
+        for finding in &findings {
+            finding
+                .validate()
+                .context("scanner emitted invalid finding")?;
+        }
+
+        Ok(findings)
+    }
+
+    // Exercise the same hot paths without charging the scorer for matching.
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_find(&self, input: &str) -> Result<Vec<Finding>> {
+        Self::find(
+            self.prepared.as_ref().context("prepare before measuring")?,
+            input,
+        )
+    }
+
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_score(&self, findings: &[Finding], text_len: usize) -> ScoreBreakdown {
+        self.score_findings(findings, text_len)
+    }
+
     fn score_findings(&self, findings: &[Finding], text_len: usize) -> ScoreBreakdown {
         let mut family_map: BTreeMap<String, FamilyContribution> = BTreeMap::new();
         let mut raw_total = 0.0;
@@ -170,41 +225,7 @@ where
             }
         };
 
-        let mut findings = Vec::new();
-        let masked = once_cell::unsync::Lazy::new(|| crate::privacy::mask_sensitive(input));
-
-        if let Some((automaton, keyword_rules)) = &compiled.keywords {
-            trace!(count = keyword_rules.len(), "scanning keyword rules");
-            for mat in automaton.find_iter(input) {
-                let pattern_idx = mat.pattern();
-                if let Some(rule) = keyword_rules.get(pattern_idx.as_usize()) {
-                    let span = (mat.start(), mat.end());
-                    Self::push_finding(&mut findings, &masked, rule, span);
-                }
-            }
-        }
-
-        for (regex, rule) in &compiled.patterns {
-            trace!(rule_id = %rule.id, "scanning regex rule");
-            for capture in regex.find_iter(input) {
-                let span = (capture.start(), capture.end());
-                Self::push_finding(&mut findings, &masked, rule, span);
-            }
-        }
-
-        findings.sort_by(|a, b| {
-            b.weight
-                .partial_cmp(&a.weight)
-                .unwrap_or(Ordering::Equal)
-                .then_with(|| a.span.0.cmp(&b.span.0))
-                .then_with(|| a.rule_id.cmp(&b.rule_id))
-        });
-        for finding in &findings {
-            finding
-                .validate()
-                .context("scanner emitted invalid finding")?;
-        }
-
+        let findings = Self::find(compiled, input)?;
         let normalized_len = input.chars().count();
         let breakdown = self.score_findings(&findings, normalized_len);
         let risk_score = breakdown.risk_score();
