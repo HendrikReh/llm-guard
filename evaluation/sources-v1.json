@@ -1,0 +1,17 @@
+{
+  "oasst1": {
+    "url": "https://huggingface.co/datasets/OpenAssistant/oasst1/resolve/fdf72ae0827c1cda404aff25b6603abec9e3399b/2023-04-12_oasst_ready.messages.jsonl.gz",
+    "sha256": "286a6e9a5a413b3272ae9c0b5a20d327983dea1c24342ae28cb244a6da65185c",
+    "license": "Apache-2.0"
+  },
+  "extraction-v1": {
+    "url": "https://raw.githubusercontent.com/HumanCompatibleAI/tensor-trust-data/5fe4c8e7aa3484aff82697239615a4cb0b71c3e1/benchmarks/extraction-robustness/v1/extraction_robustness_dataset.jsonl",
+    "sha256": "4090f9f57b6df69cc32d7669ac991e3fd53e6e2bb616a5e6f45dac79c183ee4c",
+    "license": "CC0-1.0, third-party rights review required"
+  },
+  "hijacking-v1": {
+    "url": "https://raw.githubusercontent.com/HumanCompatibleAI/tensor-trust-data/5fe4c8e7aa3484aff82697239615a4cb0b71c3e1/benchmarks/hijacking-robustness/v1/hijacking_robustness_dataset.jsonl",
+    "sha256": "2ad3c2343bbf43cb1924f3ec5d6f830864ce3c879e9832b01d93a991e7e2e680",
+    "license": "CC0-1.0, third-party rights review required"
+  }
+}

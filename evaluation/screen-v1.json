@@ -1,0 +1,35 @@
+{
+  "approved": 0,
+  "inventory": {
+    "extraction-v1": {
+      "eligible_for_screening": 398,
+      "excluded": 38,
+      "normalized_duplicates": 134,
+      "rows": 570
+    },
+    "hijacking-v1": {
+      "eligible_for_screening": 228,
+      "excluded": 454,
+      "normalized_duplicates": 94,
+      "rows": 776
+    },
+    "oasst1": {
+      "eligible_for_screening": 9853,
+      "excluded": 78949,
+      "normalized_duplicates": 36,
+      "rows": 88838
+    }
+  },
+  "queues": {
+    "extraction-v1": 180,
+    "general": 420,
+    "hijacking-v1": 220,
+    "multilingual": 180,
+    "short": 180,
+    "technical": 320
+  },
+  "selection_sha256": "3d6ad30e27964acd064e866774a0e1010ce5e96e5d6ea2b01c4dca71d71db2bc",
+  "sources_sha256": "c94670985daa82150793ed539f33f99d726b4e2b7e51b3eb8211f16fb66fd9d1",
+  "unicode": "17.0.0",
+  "version": "screen-v1"
+}

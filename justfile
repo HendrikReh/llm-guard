@@ -57,6 +57,7 @@ evaluation-local:
     python3 -B scripts/check_evaluation.py
     python3 -B scripts/test_evaluation.py
     python3 -B scripts/test_metrics.py
+    python3 -B scripts/test_corpus.py
 
 # Run Cargo benchmark targets in the workspace.
 bench-local:

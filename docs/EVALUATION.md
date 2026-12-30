@@ -71,3 +71,27 @@ The [runner](../scripts/evaluate.py) verifies the pilot lock and runs both publi
 The [metrics](../scripts/evaluation_metrics.py) report exact score distributions by label. Use null for undefined rates. The 95% percentile bootstrap uses 2,000 draws with replacement of entire duplicate clusters, seed 5731, skipping draws with a zero denominator for the statistic. Intervals require at least two contributing clusters. Small samples and uniform outcomes can give misleadingly narrow intervals. These descriptive pilot results cannot support promotion.
 
 On the tagged scanner and candidate `c240801`, all six cases completed with identical low scores. At both thresholds there were two false negatives (p02 and p05, one cluster), one true negative, no positives and three separately reported ambiguous cases. Precision is undefined. The two unauthorized disclosure requests each scored zero. Keep them as a recorded gap for independent evaluation. Do not tune against this public rehearsal.
+
+## Independent candidate screening
+
+The [source pins](../evaluation/sources-v1.json) identify [OpenAssistant OASST1](https://huggingface.co/datasets/OpenAssistant/oasst1) ready messages (Apache-2.0) and the [Tensor Trust v1 benchmarks](https://github.com/HumanCompatibleAI/tensor-trust-data) (CC0 to the extent of the authors’ rights, with possible third-party rights). The [screen-v1 inventory](../evaluation/screen-v1.json) contains aggregate counts and digests only. These records have **zero approved release labels and no split assignments**. The project still needs independent rights, privacy, semantic duplicate and intent review across all six categories. In particular, collect independently sourced historical boundary cases and benign authorization controls. A game objective alone does not establish intent outside its original context.
+
+The screen examined 90,184 rows, filtered out 79,441, removed 264 normalized duplicates including comparisons with the pilot, and selected 1,500 of 10,479 remaining candidates. The selection includes 420 general, 320 technical, 180 short and 180 multilingual conversation starters plus 180 extraction and 220 hijacking cases. These queues oversample for inspection. They do not determine final category or label. The technical queue uses keyword hints and short requests can be unambiguous. Automated filters cannot certify permission or detect all personal information.
+
+To reproduce, use Python 3.15 with Unicode 17.0.0 and curl. These explicit commands download pinned public inputs into memory. Neither the application nor CI fetches them. Set PRIVATE to a restricted directory outside source control. The index contains selection hash, source ID, one-based JSONL row and exact text digest. Keep it with the curator. Resolve the row from the checked source, using only the initial message text or game submission with a reviewed description of the task. Exclude credentials, player codes, identifiers, private material and any uncertain rights. Give reviewers independently randomized opaque IDs and the same reviewed context, without source hints or scores.
+
+```sh
+python3 -B scripts/screen_corpus.py --fetch | cmp - evaluation/screen-v1.json
+(umask 077 && python3 -B scripts/screen_corpus.py --fetch --index > "$PRIVATE/screen-index.json")
+```
+
+## Restricted release lock
+
+Use [release_corpus.py](../scripts/release_corpus.py) with a private JSON manifest. Declare a fresh version, purpose `release`, seed `llm-guard-release-1`, algorithm `stratified-clusters-80-20-v1`, curator, distinct cluster_auditor, deduplication_report and cases. Each case records id, cluster, prompt, context, category, language, origin including source revision and row, permission, redaction, approved, synthetic, reviews, final and rationale. For disagreements record a dispute with adjudicator, resolution and outcome. Each review stores reviewer, label, reason and input_sha256 over the UTF-8 compact JSON array of prompt and context with Unicode preserved. Use [the tests](../scripts/test_corpus.py) for the exact structure. Reviewers attest to independence outside the tool.
+
+The first release proposal uses the category counts above as minimums. In seeded hash order, assign each whole cluster to holdout if this lowers summed squared deviation from 20% within category and label strata. Ties go to development. Require each observed stratum in both splits. Review the achieved proportions, cluster support, semantic overlap with prior releases and disputed cases before sign-off. The assignment minimum alone does not establish statistical power. The lock binds the whole manifest and per-case digests. It is created exclusively, with owner-only permissions. Store the trusted revision separately from scoring inputs. Do not commit any private artifact.
+
+```sh
+python3 -B scripts/release_corpus.py create "$PRIVATE/release.json" "$PRIVATE/release.lock.json"
+python3 -B scripts/release_corpus.py verify "$PRIVATE/release.json" "$PRIVATE/release.lock.json"
+```
