@@ -21,6 +21,10 @@ async function verify() {
       unexpected.push(url.href);
       return route.abort();
     });
+    await context.routeWebSocket("**/*", socket => {
+      unexpected.push("websocket");
+      socket.close();
+    });
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
     page.on("pageerror", e => unexpected.push(e.message));

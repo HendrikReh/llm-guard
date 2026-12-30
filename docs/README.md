@@ -7,7 +7,7 @@ The guides cover macOS on Apple Silicon and the local browser demo. The download
 ## Using LLM-Guard
 
 - [Inspector for macOS](INSPECTOR.md) covers installation, highlighted findings and comparing revisions.
-- [CLI guide](USAGE.md) covers files, stdin, JSON and exit codes.
+- [CLI guide](USAGE.md) covers files, stdin, JSON and exit codes. See the [source CLI reference](CLI_REFERENCE.md) for all flags.
 - [Provider setup](INSPECTOR.md#configure-the-same-profiles-in-yaml) explains the [YAML profiles](../llm_providers.example.yaml) shared by both tools.
 - [Request preview](INSPECTOR.md#review-a-request-before-sending) shows how to edit the masked excerpt, limit findings and review the outgoing JSON.
 - [Data handling and limitations](SECURITY.md) explains what stays local and what a provider can see.

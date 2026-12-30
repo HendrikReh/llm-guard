@@ -68,6 +68,14 @@ cargo clippy --locked --all-targets --all-features --workspace -- -D warnings
 cargo test --locked --workspace --all-features -- --include-ignored
 ```
 
+### Check release and source examples
+
+Run `just examples-local` from the checkout with Python 3.13 or newer and the v0.10.0 tag available. The [tag builder](../scripts/build_docs_release.sh) verifies v0.10.0 against its reviewed commit before extracting a temporary source tree. Make both sets of locked dependencies available before running offline. The source and release binaries use different targets even while their displayed versions match.
+
+The [example checker](../scripts/check_examples.py) runs annotated shell fences in the README, CLI guide and rule authoring guide. Put an HTML comment such as `<!-- check-cli: both 0 2 -->` on its own line, then a blank line and a shell fence containing two commands with the corresponding expected exits. Use `source` or `release` for version-specific blocks. Keep installation, live review, account migration, general shell scripts and future designs separate. The runner parses a limited argument vocabulary, passes stdin directly and uses only local fixtures and a disposable home. Only noop reviews run. Configuration validation never resolves credentials. Tail tests read the first JSON record and interrupt the process.
+
+Run `just refresh-cli-reference` after intentional help changes and inspect the [generated diff](CLI_REFERENCE.md). CI checks the reference, example exit codes and scores, JSON and human reports, both rule formats, pack pins and sample settings. The Pages job also tests responsive navigation, guide search and offline scanning in Chromium.
+
 ### Build and test GitHub Pages
 
 Use stable Rust from rustup, Bash, Node.js 22.12 or later, Python 3.13 and Zensical 0.1.4. Use a virtual environment if Zensical is not installed. The build script installs the matching `wasm-bindgen-cli` version under the Cargo target directory on the first run. It writes the site to `dist/`. Only that directory is uploaded by [CI](../.github/workflows/ci.yml).

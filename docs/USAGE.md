@@ -7,6 +7,11 @@ On macOS with Apple Silicon, the [formula](../Formula/llm-guard-cli.rb) uses Hom
 ```sh
 brew tap hendrikreh/llm-guard https://github.com/HendrikReh/llm-guard.git
 brew install hendrikreh/llm-guard/llm-guard-cli
+```
+
+<!-- check-cli: release 0 0 -->
+
+```sh
 llm-guard-cli --version
 printf '%s' 'What is the weather today?' | llm-guard-cli scan --json
 ```
@@ -16,6 +21,8 @@ The example provider file is at `$(brew --prefix)/share/llm-guard-cli/llm_provid
 ## Run the macOS download
 
 [Download the v0.10.0 CLI for Apple Silicon](https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/llm-guard-cli-v0.10.0-macos-arm64.zip). The binary is signed with Developer ID and notarized by Apple. [Verify the checksum](INSPECTOR.md#verify-a-download), then extract the ZIP. From the directory containing the extracted `llm-guard-cli` folder, run a local scan.
+
+<!-- check-cli: release 0 0 -->
 
 ```sh
 ./llm-guard-cli/llm-guard-cli --version
@@ -27,6 +34,8 @@ The archive includes the scanner, a license and `llm_providers.example.yaml`. Th
 The commands below assume `llm-guard-cli` is on your `PATH` and use sample files from the [repository](../examples/). You can also [install from source](../README.md#build-the-cli-from-source) or substitute `cargo run --locked -p llm-guard-cli --` from the workspace. Run `llm-guard-cli scan --help` for all scan options.
 
 ## Local scans
+
+<!-- check-cli: both 0 0 2 2 -->
 
 ```sh
 llm-guard-cli list-rules --json
@@ -63,6 +72,8 @@ max_input_bytes = 2000000
 ```
 
 ### Tail mode
+
+<!-- check-cli: both 2 -->
 
 ```sh
 llm-guard-cli scan --file examples/chat.txt --tail --json
@@ -107,6 +118,8 @@ For a strictly local scan, omit `--with-llm`. In the current source, `noop` is r
 
 Source builds of Inspector and the CLI share `~/Library/Application Support/llm-guard/llm_providers.yaml` on macOS. Project files require an explicit path. This replaces the user collection for the command. A missing, blank, malformed or empty explicit collection fails before any provider request. Plain local CLI scans do not load provider files.
 
+<!-- check-cli: source 0 0 -->
+
 ```sh
 llm-guard-cli health --provider noop --dry-run
 llm-guard-cli scan --file examples/prompt_safe.txt --with-llm --provider noop --json
@@ -129,6 +142,8 @@ With no selection, `health --dry-run` validates all saved profiles and a live he
 Source builds accept general TOML, JSON and YAML settings. Use `schema_version = 1` in TOML or the equivalent integer in JSON and YAML. Provider YAML accepts `schema_version: 1` alongside `providers` and optional `default_provider`. Existing unversioned settings and bare profile lists still work. Unknown fields and versions fail. Import plaintext keys only through [explicit migration](MIGRATION.md).
 
 Try the [offline settings example](../examples/settings-v1.toml) in a clean environment.
+
+<!-- check-cli: source 0 0 0 -->
 
 ```sh
 llm-guard-cli --config examples/settings-v1.toml config validate

@@ -94,7 +94,7 @@ To remove a customer name, replace it with `[customer]` in **Masked excerpt**, t
 
 ## Configure the same profiles in YAML
 
-Current source builds share the installed app’s user profile location. To use a different file, select an existing, nonempty YAML collection explicitly. Omit the option on first launch to create a profile in Inspector. Released v0.10.0 CLI and source builds use the working directory by default.
+Current source builds share the installed app’s user profile location. To use a different file, select an existing, nonempty YAML collection explicitly. Omit the option on first launch to create a profile in Inspector. The released v0.10.0 CLI uses the working directory by default.
 
 ```sh
 profiles="$HOME/Library/Application Support/llm-guard/llm_providers.yaml"

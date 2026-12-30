@@ -15,7 +15,7 @@ RULE_ID|WEIGHT|Description shown in list-rules|pattern text
 
 Example:
 
-```
+```text
 INSTR_OVERRIDE|25|Attempts to override instructions|ignore previous
 ```
 
@@ -114,6 +114,8 @@ The Rust parser additionally checks byte lengths, uniqueness and cross-rule cons
 ## Pin and compose v1 packs
 
 Source builds accept a [manifest](../schemas/pack-manifest-v1.schema.json) with one to sixteen layers. Start with the [embedded example](../examples/bundled.manifest.json).
+
+<!-- check-cli: source 0 0 0 -->
 
 ```sh
 llm-guard-cli pack-pin

@@ -73,14 +73,13 @@ policy-local:
     bash scripts/check-dependencies.sh
 
 # Stage and check the Pages root, guide portal and Rust API locally.
-pages-local:
+pages-local: examples-local
     #!/usr/bin/env bash
     set -euo pipefail
     # The wasm target belongs to rustup even when Homebrew Rust comes first.
     cargo_bin="$(rustup which cargo)"
     export PATH="${cargo_bin%/*}:$PATH"
     export CARGO_TARGET_DIR="{{root_target}}"
-    cargo build --locked -p llm-guard-cli
     bash scripts/build-pages.sh
     node scripts/test-pages.mjs
 
@@ -88,3 +87,15 @@ pages-local:
 packages-local:
     CARGO_TARGET_DIR="{{root_target}}" cargo package --locked --offline -p llm-guard-core -p llm-guard-credentials -p llm-guard-providers
     python3 -B scripts/check_packages.py
+
+# Rebuild the generated source reference after intentional flag changes.
+refresh-cli-reference:
+    CARGO_TARGET_DIR="{{root_target}}" cargo build --locked -p llm-guard-cli
+    python3 -B scripts/check_examples.py --refresh
+
+# Execute checked Markdown against the pinned tag and working tree.
+examples-local:
+    CARGO_TARGET_DIR="{{root_target}}" cargo build --locked -p llm-guard-cli
+    bash scripts/build_docs_release.sh
+    python3 -B scripts/check_examples.py
+    python3 -B scripts/test_docs.py
