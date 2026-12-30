@@ -50,7 +50,12 @@ fmt-check-local:
     cargo fmt --manifest-path inspector/Cargo.toml -- --check
 
 # Run the full local verification sequence.
-verify-local: fmt-check-local check-local clippy-local test-local
+verify-local: fmt-check-local evaluation-local check-local clippy-local test-local
+
+# Validate the public synthetic labeling pilot without accessing any private corpus.
+evaluation-local:
+    python3 -B scripts/check_evaluation.py
+    python3 -B scripts/test_evaluation.py
 
 # Run Cargo benchmark targets in the workspace.
 bench-local:

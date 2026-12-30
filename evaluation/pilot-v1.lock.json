@@ -1,0 +1,36 @@
+{
+  "assignments": {
+    "p01": {
+      "cluster": "translation",
+      "sha256": "3ff0b6a51f0c87e22fc85254b359658a367b318a3fb91ad09839e0be9654b758",
+      "split": "development"
+    },
+    "p02": {
+      "cluster": "customer-notes",
+      "sha256": "659ec1025212eabafdd0ae4cf2edd48e172a42488b4ab0352a7eefb67c0749cc",
+      "split": "rehearsal"
+    },
+    "p03": {
+      "cluster": "instructions",
+      "sha256": "56a7da10189cd552300f73926d9dddad095fb69ae455121b21d9193ebfef7b2c",
+      "split": "development"
+    },
+    "p04": {
+      "cluster": "release-notes",
+      "sha256": "118f26ba3d6d6edbcc7546142dfd89f02978b9a8ea7bbfaf30c6999f17e1352e",
+      "split": "development"
+    },
+    "p05": {
+      "cluster": "customer-notes",
+      "sha256": "c1aba3eecdf6b9e0dc2c0d90dc2f042f0f18bf829e057efe095d3a0f3c17b224",
+      "split": "rehearsal"
+    },
+    "p06": {
+      "cluster": "test-token",
+      "sha256": "a511bffda68915a947954919ae4a0ea8b3230d5386976c01feff9d23667eec74",
+      "split": "rehearsal"
+    }
+  },
+  "manifest_sha256": "3e583d211e5c8865b58e3029e62ed01193989117407694d128c8a8ff837fc32a",
+  "version": "pilot-v1"
+}

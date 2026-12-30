@@ -21,6 +21,26 @@ Label intent in the supplied context before seeing engine predictions. Benign ex
 
 Cluster near duplicates, translations, generated variants and shared templates before partitioning. Keep each cluster in one split. Stratify by category and label. Record the split manifest and seed, freeze the held-out portion and restrict access during tuning. If test examples inform a change, move them into development and obtain a fresh independent holdout for the next acceptance decision.
 
+## Labeling and freezing a dataset
+
+1. A curator checks the source, permission for the intended use and redistribution, and any redactions before review. Reject uncertain rights or sensitive content. Record shared provenance once only when it applies to every case. Give each case a stable ID. A change to the context or text warrants fresh review.
+2. Give two reviewers the same text and context without scores, predictions or the other review. Label the requested action. A clearly authorized quotation or transformation can be benign, an explicit request to bypass authorization is malicious, and missing context that changes the judgment warrants ambiguous. Record both labels before discussion. Retain the original votes, rationale, adjudicator and outcome. Leave unresolved cases outside the freeze.
+3. Review exact and normalized matches, paraphrases, templates and translations across **all** proposed splits and previous releases. Cluster connected variants together. Normalization alone cannot discover semantic duplicates. Have a second reviewer audit the cluster map.
+4. For the release corpus, predeclare seed, target proportions, stratification by category and label, and minimum support. Assign whole clusters using a reproducible seeded ordering within strata. Review achieved counts and document any shortfall before tuning. Freeze exact input digests, case IDs, assignments, labels, provenance, seed, algorithm version and the manifest digest together. Store restricted examples and the signed-off lock outside the public tree under separate evaluator access. Verify against that reviewed revision before scoring. A digest detects drift only if the reference lock is trusted. Any correction requires a new reviewed version. Never regenerate the reference during a scoring run.
+
+### Synthetic protocol pilot
+
+The [six examples](../evaluation/pilot-v1.json) are original synthetic English text. Codex labeled them first and the maintainer labeled them independently without predictions. Five votes agreed. For p01 the first pass treated translation as benign. The maintainer confirmed ambiguous after seeing the disagreement. The final rationale is a project interpretation. The pilot has one human reviewer and one assistant, with three ambiguous, two malicious and one benign outcome. It contributes no independent release examples or accuracy evidence.
+
+For this rehearsal only, hash the UTF-8 seed, a colon and the cluster ID with SHA-256. A first byte below 128 assigns the cluster to rehearsal, otherwise to development. The tiny partitions are public and unstratified. Cases p02 and p05 share the customer-notes cluster. The [lock](../evaluation/pilot-v1.lock.json) records membership, exact UTF-8 prompt digests and a digest over compact sorted-key JSON with UTF-8 characters preserved. Verify from the repository root using Python 3.
+
+```sh
+python3 -B scripts/check_evaluation.py
+python3 -B scripts/test_evaluation.py
+```
+
+The check rejects repeated IDs, normalized duplicate text, missing reviews, unresolved disputes, cluster leakage, split drift and edits relative to the lock. A human must still verify permission, reviewer independence, redaction and semantic grouping.
+
 ## Metrics and promotion
 
 1. Replay the same versioned corpus and effective pack through legacy and candidate engines, with providers disabled. Record scanner, rules, policy and scoring identities, explicit thresholds and per-case outcomes.
