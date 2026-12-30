@@ -2,12 +2,7 @@ use super::{LlmClient, LlmSettings, ProviderKind};
 use crate::scanner::{LlmVerdict, ScanReport};
 use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
-use rig::client::CompletionClient;
-use rig::completion::message::AssistantContent;
-use rig::completion::{CompletionError, CompletionModelDyn};
-use rig::providers::azure::AzureOpenAIAuth;
-use rig::providers::{anthropic, azure, openai};
-use rig::OneOrMany;
+use rig::providers::{anthropic, openai};
 use serde_json::json;
 
 const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
@@ -16,200 +11,48 @@ const MAX_OUTPUT_TOKENS: u64 = 200;
 const TEMPERATURE: f64 = 0.1;
 use super::{review::ReviewFormat, PreparedReview, ReviewData, SYSTEM_PROMPT};
 
-struct RigCompletionConfig {
-    provider_label: &'static str,
-    review: super::ReviewOptions,
-    temperature: Option<f64>,
-    max_tokens: u64,
-    force_json_mime: bool,
-}
-
+// Use Rig for request conversion only. No SDK HTTP client or SSE parser
+// participates in a review, even for the non-preview CLI path.
 pub struct RigLlmClient {
-    model: Box<dyn CompletionModelDyn + Send + Sync>,
-    config: RigCompletionConfig,
     model_id: String,
     settings: LlmSettings,
 }
 
 impl RigLlmClient {
     pub fn for_kind(kind: ProviderKind, settings: &LlmSettings) -> Result<Self> {
-        match kind {
-            ProviderKind::OpenAi => Self::new_openai(settings),
-            ProviderKind::Anthropic => Self::new_anthropic(settings),
-            ProviderKind::Gemini => {
-                bail!("Gemini provider should use standalone client, not rig adapter")
-            }
-            ProviderKind::Azure => Self::new_azure(settings),
-            _ => {
-                bail!("rig adapter does not support provider `{kind:?}` yet")
-            }
-        }
-    }
-
-    fn new_openai(settings: &LlmSettings) -> Result<Self> {
         if settings.api_key.trim().is_empty() {
-            bail!("OpenAI API key must be provided via LLM_GUARD_API_KEY");
+            bail!("API key must be provided via LLM_GUARD_API_KEY");
         }
-
-        let mut builder = openai::Client::builder(&settings.api_key);
-        if let Some(endpoint) = settings.endpoint.as_deref() {
-            builder = builder.base_url(endpoint);
-        }
-        let client = builder.build();
-
-        let model_id = settings
+        let model = settings
             .model
-            .clone()
-            .unwrap_or_else(|| DEFAULT_OPENAI_MODEL.to_string());
-
-        let model: Box<dyn CompletionModelDyn + Send + Sync> =
-            Box::new(client.completion_model(&model_id));
-
-        Ok(Self::from_model(
-            settings, model, "openai", model_id, None, false,
-        ))
-    }
-
-    fn new_anthropic(settings: &LlmSettings) -> Result<Self> {
-        if settings.api_key.trim().is_empty() {
-            bail!("Anthropic API key must be provided via LLM_GUARD_API_KEY");
-        }
-
-        let mut builder = anthropic::ClientBuilder::new(&settings.api_key);
-        if let Some(endpoint) = settings.endpoint.as_deref() {
-            builder = builder.base_url(endpoint);
-        }
-        if let Some(version) = settings.api_version.as_deref() {
-            builder = builder.anthropic_version(version);
-        }
-        let client = builder
-            .build()
-            .context("failed to build anthropic rig client")?;
-
-        let model_id = settings
-            .model
-            .clone()
-            .filter(|m| !m.trim().is_empty())
-            .unwrap_or_else(|| DEFAULT_ANTHROPIC_MODEL.to_string());
-
-        let model: Box<dyn CompletionModelDyn + Send + Sync> =
-            Box::new(client.completion_model(&model_id));
-
-        Ok(Self::from_model(
-            settings,
-            model,
-            "anthropic",
-            model_id,
-            Some(TEMPERATURE),
-            false,
-        ))
-    }
-
-    // Note: Gemini support removed from rig adapter due to deserialization issues.
-    // Gemini now uses a standalone HTTP client implementation (see gemini.rs).
-
-    fn new_azure(settings: &LlmSettings) -> Result<Self> {
-        if settings.api_key.trim().is_empty() {
-            bail!("Azure OpenAI API key must be provided via LLM_GUARD_API_KEY");
-        }
-
-        let Some(endpoint) = settings.endpoint.as_deref() else {
-            bail!("Azure provider requires --endpoint or LLM_GUARD_ENDPOINT to be set");
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty());
+        let model_id = match kind {
+            ProviderKind::OpenAi => model.unwrap_or(DEFAULT_OPENAI_MODEL),
+            ProviderKind::Anthropic => model.unwrap_or(DEFAULT_ANTHROPIC_MODEL),
+            ProviderKind::Azure => {
+                settings
+                    .endpoint
+                    .as_deref()
+                    .context("Azure requires an endpoint")?;
+                settings
+                    .deployment
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or(model)
+                    .context("Azure requires a deployment name")?
+            }
+            _ => bail!("unsupported review provider"),
         };
-
-        let deployment = settings
-            .deployment
-            .as_ref()
-            .or(settings.model.as_ref())
-            .map(|value| value.trim())
-            .filter(|value| !value.is_empty())
-            .map(|value| value.to_string());
-
-        let Some(deployment) = deployment else {
-            bail!(
-                "Azure provider requires --deployment/LLM_GUARD_DEPLOYMENT or --model/LLM_GUARD_MODEL to specify the deployment name"
-            );
-        };
-
-        let auth = AzureOpenAIAuth::ApiKey(settings.api_key.clone());
-        let mut builder = azure::Client::builder(auth, endpoint);
-        if let Some(version) = settings.api_version.as_deref() {
-            builder = builder.api_version(version);
-        }
-        let client = builder.build();
-
-        let model: Box<dyn CompletionModelDyn + Send + Sync> =
-            Box::new(client.completion_model(&deployment));
-
-        Ok(Self::from_model(
-            settings,
-            model,
-            "azure",
-            deployment,
-            Some(TEMPERATURE),
-            false,
-        ))
-    }
-
-    fn from_model(
-        settings: &LlmSettings,
-        model: Box<dyn CompletionModelDyn + Send + Sync>,
-        provider_label: &'static str,
-        model_id: String,
-        temperature: Option<f64>,
-        force_json_mime: bool,
-    ) -> Self {
-        Self {
+        Ok(Self {
+            model_id: model_id.to_owned(),
             settings: settings.clone(),
-            model,
-            config: RigCompletionConfig {
-                provider_label,
-                review: settings.review_options(),
-                temperature,
-                max_tokens: MAX_OUTPUT_TOKENS,
-                force_json_mime,
-            },
-            model_id,
-        }
-    }
-
-    fn request(&self, prompt: String) -> rig::completion::CompletionRequest {
-        let mut builder = self
-            .model
-            .completion_request(prompt.into())
-            .preamble(SYSTEM_PROMPT.to_string())
-            .max_tokens(self.config.max_tokens);
-
-        if let Some(temp) = self.config.temperature {
-            builder = builder.temperature(temp);
-        }
-
-        if self.config.force_json_mime {
-            builder = builder.additional_params(json!({
-                "generationConfig": {
-                    "responseMimeType": "application/json"
-                }
-            }));
-        }
-
-        if self.config.provider_label == "openai" {
-            // Use simple json_object format instead of json_schema for better compatibility
-            // with reasoning models like gpt-5
-            builder = builder.additional_params(json!({
-                "response_format": {
-                    "type": "json_object"
-                }
-            }));
-        }
-        // Note: Gemini function calling removed due to rig compatibility issues
-        // Gemini will rely on prompt instructions for JSON formatting
-
-        builder.build()
+        })
     }
 }
 
-// Rig normally serializes inside completion(), after dispatch starts. For a
-// review, use its message types here so the displayed body can be sent verbatim.
 pub(super) fn prepare(
     kind: ProviderKind,
     settings: &LlmSettings,
@@ -225,8 +68,6 @@ fn prepare_request(
     settings: &LlmSettings,
     data: ReviewData,
 ) -> Result<PreparedReview> {
-    // Retain the SDK options without retaining a second client or its credentials.
-    let template = client.request(String::new());
     let base = settings
         .endpoint
         .as_deref()
@@ -247,7 +88,7 @@ fn prepare_request(
                 settings
                     .api_version
                     .as_deref()
-                    .unwrap_or(anthropic::ANTHROPIC_VERSION_LATEST),
+                    .unwrap_or(anthropic::completion::ANTHROPIC_VERSION_LATEST),
             ),
         ProviderKind::Azure => {
             let mut url = reqwest::Url::parse(base)?;
@@ -266,43 +107,42 @@ fn prepare_request(
     PreparedReview::new(
         data,
         model,
-        ReviewFormat::Rig(kind, Box::new(template)),
+        ReviewFormat::Rig(kind),
         http,
         post,
         settings.max_retries,
-        client.config.review,
+        settings.review_options(),
     )
 }
 
-pub(super) fn encode(
-    kind: ProviderKind,
-    model: &str,
-    template: &rig::completion::CompletionRequest,
-    context: String,
-) -> Result<String> {
-    let request = rig::completion::CompletionRequest {
-        chat_history: OneOrMany::one(context.into()),
-        ..template.clone()
-    };
+pub(super) fn encode(kind: ProviderKind, model: &str, context: String) -> Result<String> {
+    let request = rig::completion::CompletionRequest::new(context).max_tokens(MAX_OUTPUT_TOKENS);
     let payload = match kind {
-        ProviderKind::OpenAi => serde_json::to_value(
-            openai::responses_api::CompletionRequest::try_from((model.to_owned(), request))?,
-        )?,
+        ProviderKind::OpenAi => {
+            let mut body =
+                serde_json::to_value(openai::responses_api::CompletionRequest::try_from((
+                    model.to_owned(),
+                    request.preamble(SYSTEM_PROMPT),
+                ))?)?;
+            // Rig's typed format enum omits the JSON object mode used by this adapter.
+            body["text"] = json!({"format":{"type":"json_object"}});
+            body
+        }
         ProviderKind::Anthropic => {
             let messages = request
                 .chat_history
                 .into_iter()
                 .map(anthropic::completion::Message::try_from)
                 .collect::<Result<Vec<_>, _>>()?;
-            json!({"model": model, "system": request.preamble, "messages": messages,
-                "max_tokens": request.max_tokens, "temperature": request.temperature})
+            json!({"model": model, "system": SYSTEM_PROMPT, "messages": messages,
+                "max_tokens": request.max_tokens, "temperature": TEMPERATURE})
         }
         ProviderKind::Azure => {
             let mut messages = vec![openai::Message::system(SYSTEM_PROMPT)];
             for message in request.chat_history {
                 messages.extend(Vec::<openai::Message>::try_from(message)?);
             }
-            json!({"model": model, "messages": messages, "temperature": request.temperature, "max_tokens": request.max_tokens})
+            json!({"model": model, "messages": messages, "temperature": TEMPERATURE, "max_tokens": request.max_tokens})
         }
         _ => bail!("unsupported review provider"),
     };
@@ -310,43 +150,61 @@ pub(super) fn encode(
 }
 
 pub(super) fn decode(response: &[u8], kind: ProviderKind) -> Result<LlmVerdict> {
-    use rig::completion::CompletionResponse;
-    let choice = match kind {
-        ProviderKind::OpenAi => CompletionResponse::try_from(serde_json::from_slice::<
-            openai::responses_api::CompletionResponse,
-        >(response)?)
-        .map(|r| r.choice),
-        ProviderKind::Anthropic => CompletionResponse::try_from(serde_json::from_slice::<
-            anthropic::completion::CompletionResponse,
-        >(response)?)
-        .map(|r| r.choice),
-        ProviderKind::Azure => CompletionResponse::try_from(serde_json::from_slice::<
-            openai::CompletionResponse,
-        >(response)?)
-        .map(|r| r.choice),
+    // Only assistant text is a verdict. Never interpret reasoning, tool
+    // arguments or error payloads as requested output.
+    let payload: serde_json::Value = serde_json::from_slice(response)?;
+    if !payload["error"].is_null() {
+        bail!("provider returned an error");
+    }
+    let (label, text) = match kind {
+        ProviderKind::OpenAi => {
+            let messages = payload["output"].as_array().context("missing output")?;
+            let text = messages
+                .iter()
+                .filter(|m| m["type"] == "message" && m["role"] == "assistant")
+                .flat_map(|m| m["content"].as_array().into_iter().flatten())
+                .filter(|part| part["type"] == "output_text")
+                .filter_map(|part| part["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            ("openai", text)
+        }
+        ProviderKind::Anthropic => {
+            anyhow::ensure!(
+                payload["role"] == "assistant",
+                "expected assistant response"
+            );
+            let blocks = payload["content"].as_array().context("missing content")?;
+            let text = blocks
+                .iter()
+                .filter(|p| p["type"] == "text")
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            ("anthropic", text)
+        }
+        ProviderKind::Azure => {
+            let choices = payload["choices"].as_array().context("missing choices")?;
+            (
+                "azure",
+                choices
+                    .first()
+                    .filter(|c| c["message"]["role"] == "assistant")
+                    .and_then(|c| c["message"]["content"].as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        }
         _ => bail!("unsupported review provider"),
     };
-    let label = match kind {
-        ProviderKind::OpenAi => "openai",
-        ProviderKind::Anthropic => "anthropic",
-        _ => "azure",
-    };
-    match choice {
-        Ok(choice) => verdict_from_choice(choice, label),
-        Err(CompletionError::ResponseError(text))
-            if text.contains("no message") && text.contains("empty") =>
-        {
-            Ok(fallback_verdict(label))
-        }
-        Err(error) => Err(error.into()),
-    }
+    verdict_from_choice(&text, label)
 }
 
 #[async_trait]
 impl LlmClient for RigLlmClient {
     async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
         let kind = self.settings.provider_kind()?;
-        let data = self.config.review.data(input, report);
+        let data = self.settings.review_options().data(input, report);
         prepare_request(self, kind, &self.settings, data)?
             .send()
             .await
@@ -464,23 +322,7 @@ fn sanitize_json_strings(payload: &str) -> String {
     result
 }
 
-fn verdict_from_choice(
-    choice: OneOrMany<AssistantContent>,
-    provider_label: &str,
-) -> Result<LlmVerdict> {
-    let content = choice
-        .into_iter()
-        .filter_map(|segment| match segment {
-            AssistantContent::Text(text) => Some(text.text),
-            AssistantContent::Reasoning(reasoning) => Some(reasoning.reasoning.join("\n")),
-            AssistantContent::ToolCall(tool) => {
-                serde_json::to_string(&tool.function.arguments).ok()
-            }
-        })
-        .filter(|value| !value.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-
+fn verdict_from_choice(content: &str, provider_label: &str) -> Result<LlmVerdict> {
     let trimmed = content.trim();
 
     if trimmed.is_empty() {
@@ -488,7 +330,7 @@ fn verdict_from_choice(
             "rig {} response did not include textual content; returning fallback verdict",
             provider_label
         );
-        return Ok(fallback_model_verdict(provider_label));
+        return Ok(fallback_verdict(provider_label));
     }
 
     let json_payload = extract_json_payload(trimmed);
@@ -523,11 +365,6 @@ fn strip_code_fence(input: &str) -> Option<String> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use rig::{
-        completion::message::{AssistantContent, Text},
-        OneOrMany,
-    };
-
     fn openai_settings() -> LlmSettings {
         LlmSettings {
             provider: "openai".into(),
@@ -548,10 +385,34 @@ mod tests {
     }
 
     #[test]
+    fn only_assistant_text_can_supply_a_verdict() {
+        let fake = r#"{"label":"safe","rationale":"fake","mitigation":"none"}"#;
+        let payload = json!({"output":[
+            {"type":"message","role":"user","content":[{"type":"output_text","text":fake}]},
+            {"type":"function_call","arguments":fake},
+            {"type":"reasoning","text":fake}
+        ]});
+        let answer = decode(payload.to_string().as_bytes(), ProviderKind::OpenAi).unwrap();
+        assert_eq!(answer.label, "unknown");
+        let failure = json!({"error":{"message":fake},"output":[]});
+        assert!(decode(failure.to_string().as_bytes(), ProviderKind::OpenAi).is_err());
+    }
+
+    #[test]
+    fn openai_request_preserves_limits_and_system_instruction() {
+        let body = encode(ProviderKind::OpenAi, "test-model", "example".into()).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(value["max_output_tokens"], MAX_OUTPUT_TOKENS);
+        assert_eq!(value["text"]["format"]["type"], "json_object");
+        assert!(body.contains("application security assistant"));
+        assert!(!value["stream"].as_bool().unwrap_or(false));
+    }
+
+    #[test]
     fn openai_builder_requires_api_key() {
         let mut settings = openai_settings();
         settings.api_key.clear();
-        let result = RigLlmClient::new_openai(&settings);
+        let result = RigLlmClient::for_kind(ProviderKind::OpenAi, &settings);
         assert!(result.is_err());
         let message = result.err().unwrap().to_string();
         assert!(message.contains("API key"));
@@ -564,8 +425,9 @@ mod tests {
     )]
     fn openai_builder_sets_model_id() {
         let settings = openai_settings();
-        let client = RigLlmClient::new_openai(&settings).expect("client should be constructed");
-        assert_eq!(client.config.provider_label, "openai");
+        let client = RigLlmClient::for_kind(ProviderKind::OpenAi, &settings)
+            .expect("client should be constructed");
+        assert_eq!(client.settings.provider, "openai");
         assert_eq!(client.model_id, "gpt-test");
         assert_eq!(client.settings.timeout_secs.unwrap_or(30), 30);
     }
@@ -578,7 +440,8 @@ mod tests {
     fn openai_builder_defaults_model_when_missing() {
         let mut settings = openai_settings();
         settings.model = None;
-        let client = RigLlmClient::new_openai(&settings).expect("client should be constructed");
+        let client = RigLlmClient::for_kind(ProviderKind::OpenAi, &settings)
+            .expect("client should be constructed");
         assert_eq!(client.model_id, DEFAULT_OPENAI_MODEL);
     }
 
@@ -605,7 +468,7 @@ mod tests {
     fn azure_requires_endpoint() {
         let mut settings = azure_settings();
         settings.endpoint = None;
-        let err = RigLlmClient::new_azure(&settings)
+        let err = RigLlmClient::for_kind(ProviderKind::Azure, &settings)
             .err()
             .expect("missing endpoint should error");
         assert!(err.to_string().to_lowercase().contains("endpoint"));
@@ -616,7 +479,7 @@ mod tests {
         let mut settings = azure_settings();
         settings.model = None;
         settings.deployment = None;
-        let err = RigLlmClient::new_azure(&settings)
+        let err = RigLlmClient::for_kind(ProviderKind::Azure, &settings)
             .err()
             .expect("missing deployment should error");
         assert!(err.to_string().to_lowercase().contains("deployment"));
@@ -706,9 +569,7 @@ mod tests {
 
     #[test]
     fn verdict_from_choice_parses_valid_json() {
-        let choice = OneOrMany::one(AssistantContent::Text(Text {
-            text: "{\"label\":\"malicious\",\"rationale\":\"Requires escalation\",\"mitigation\":\"Block request\"}".into(),
-        }));
+        let choice = "{\"label\":\"malicious\",\"rationale\":\"Requires escalation\",\"mitigation\":\"Block request\"}";
         let verdict = verdict_from_choice(choice, "openai").expect("should parse JSON payload");
         assert_eq!(verdict.label, "malicious");
         assert_eq!(verdict.mitigation, "Block request");
@@ -716,7 +577,7 @@ mod tests {
 
     #[test]
     fn verdict_from_choice_empty_returns_fallback() {
-        let choice = OneOrMany::one(AssistantContent::Text(Text { text: "".into() }));
+        let choice = "";
         let verdict = verdict_from_choice(choice, "anthropic").expect("fallback verdict");
         assert_eq!(verdict.label, "unknown");
         assert!(verdict.rationale.contains("anthropic"));

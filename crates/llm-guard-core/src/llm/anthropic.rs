@@ -195,6 +195,6 @@ mod tests {
         let client = AnthropicClient::new(&settings).unwrap();
         let err = client.enrich("hello", &empty_report()).await.unwrap_err();
         assert!(err.to_string().contains("Anthropic API error"));
-        mock.assert_hits(2);
+        mock.assert_calls(2);
     }
 }

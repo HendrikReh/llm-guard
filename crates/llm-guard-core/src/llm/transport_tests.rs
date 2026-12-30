@@ -78,8 +78,8 @@ async fn redirects_and_rejected_credentials_are_never_replayed() {
             let settings = profile(provider, &server.base_url()).settings().unwrap();
             let client = build_client(&settings).unwrap();
             assert!(client.enrich("ordinary", &report()).await.is_err());
-            failed.assert_hits(1);
-            redirect.assert_hits(0);
+            failed.assert_calls(1);
+            redirect.assert_calls(0);
         }
     }
 }
@@ -151,7 +151,7 @@ async fn timeout_and_agent_retry_budget() {
         .enrich("ordinary", &report())
         .await
         .is_err());
-    failure.assert_hits(3);
+    failure.assert_calls(3);
 }
 
 #[test]
@@ -196,7 +196,7 @@ async fn declared_large_response_is_rejected_before_decode() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("1 MiB"));
-    large.assert_hits(1);
+    large.assert_calls(1);
 }
 
 #[tokio::test]
@@ -218,5 +218,5 @@ async fn exact_limit_is_accepted() {
         .await
         .unwrap();
     assert_eq!(verdict.label, "safe");
-    reply.assert_hits(1);
+    reply.assert_calls(1);
 }

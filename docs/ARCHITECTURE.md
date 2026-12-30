@@ -6,7 +6,7 @@ This document summarises the moving pieces that turn raw prompt text into an act
 
 The CLI and Inspector resolve one profile before preparing a live request. The [native credential adapter](../crates/llm-guard-credentials/src/lib.rs) reads the selected environment variable or an existing macOS Keychain generic password scoped to the endpoint and account. The scanner never receives a credential store. The WebAssembly dependency graph excludes the adapter.
 
-Both applications use [prepared requests](../crates/llm-guard-core/src/llm/review.rs) and a [bounded transport](../crates/llm-guard-core/src/llm/transport.rs). Rig supplies request and response types for OpenAI, Anthropic and Azure. The same HTTP layer enforces destination policy, timeouts, redirects, retry limits and the 1 MiB body cap for all providers, including the standalone clients. Inspector retains the handoff from preview to confirmation. Local scans and the offline provider skip credential resolution.
+Both applications use [prepared requests](../crates/llm-guard-core/src/llm/review.rs) and a [bounded transport](../crates/llm-guard-core/src/llm/transport.rs). Rig supplies request conversion for OpenAI, Anthropic and Azure with its HTTP and streaming adapters disabled. The response decoder reads only assistant text from bounded JSON. The same HTTP layer enforces destination policy, timeouts, redirects, retry limits and the 1 MiB body cap for all providers, including the standalone clients. Inspector retains the handoff from preview to confirmation. Local scans and the offline provider skip credential resolution.
 
 ## CLI data flow
 

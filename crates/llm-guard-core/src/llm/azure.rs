@@ -210,6 +210,6 @@ mod tests {
         let client = AzureOpenAiClient::new(&settings).unwrap();
         let err = client.enrich("hello", &empty_report()).await.unwrap_err();
         assert!(err.to_string().contains("Azure OpenAI API error"));
-        mock.assert_hits(2);
+        mock.assert_calls(2);
     }
 }

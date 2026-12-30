@@ -86,7 +86,7 @@ impl ReviewData {
 pub(super) enum ReviewFormat {
     Chat,
     Gemini,
-    Rig(ProviderKind, Box<rig::completion::CompletionRequest>),
+    Rig(ProviderKind),
 }
 
 impl ReviewFormat {
@@ -95,7 +95,7 @@ impl ReviewFormat {
         match self {
             Self::Chat => openai::encode(model, context),
             Self::Gemini => gemini::encode(context),
-            Self::Rig(kind, template) => rig_adapter::encode(*kind, model, template, context),
+            Self::Rig(kind) => rig_adapter::encode(*kind, model, context),
         }
     }
 }
@@ -260,7 +260,7 @@ impl PreparedReview {
         match self.format {
             ReviewFormat::Chat => openai::decode(&response),
             ReviewFormat::Gemini => gemini::decode(&response),
-            ReviewFormat::Rig(kind, _) => rig_adapter::decode(&response, kind),
+            ReviewFormat::Rig(kind) => rig_adapter::decode(&response, kind),
         }
         // Deserializer and SDK errors can include the response or request URL.
         .map_err(|_| anyhow::anyhow!("invalid provider response"))
@@ -460,7 +460,7 @@ mod tests {
             then.status(503);
         });
         assert!(review.send().await.is_err());
-        failure.assert_hits(2);
+        failure.assert_calls(2);
         failure.delete();
 
         let destination = server.mock(|when, then| {
@@ -472,8 +472,8 @@ mod tests {
             then.status(307).header("Location", "/other");
         });
         assert!(prepare().send().await.is_err());
-        redirect.assert_hits(1);
-        destination.assert_hits(0);
+        redirect.assert_calls(1);
+        destination.assert_calls(0);
     }
 
     #[tokio::test]
@@ -624,21 +624,20 @@ mod tests {
                     }
                     then.status(200).json_body(response.clone());
                 });
-                mock.assert_hits(0);
+                mock.assert_calls(0);
                 let result = review
                     .send()
                     .await
                     .unwrap_or_else(|e| panic!("{provider} {e:?}"));
                 assert_eq!(result.label, "safe");
-                mock.assert_hits(1);
+                mock.assert_calls(1);
             }
             // CLI clients (including Rig) must honor the same finding limit.
             let summary = server.mock(|when, then| {
                 when.method(POST)
-                    .body_contains("CLI summary")
-                    .matches(|request| {
-                        let body =
-                            String::from_utf8_lossy(request.body.as_deref().unwrap_or_default());
+                    .body_includes("CLI summary")
+                    .is_true(|request| {
+                        let body = String::from_utf8_lossy(request.body().as_ref());
                         body.matches("CODE_TEST").count() == 2 && body.contains("risk_band")
                     });
                 then.status(200).json_body(response.clone());
@@ -648,13 +647,12 @@ mod tests {
                 .enrich("CLI summary", &report())
                 .await
                 .unwrap();
-            summary.assert_hits(1);
+            summary.assert_calls(1);
             let cli = server.mock(|when, then| {
                 when.method(POST)
-                    .body_contains("private excerpt")
-                    .matches(|request| {
-                        let body =
-                            String::from_utf8_lossy(request.body.as_deref().unwrap_or_default());
+                    .body_includes("private excerpt")
+                    .is_true(|request| {
+                        let body = String::from_utf8_lossy(request.body().as_ref());
                         body.contains("input_excerpt")
                             && !["OUTSIDE", "score", "risk_band", "top_findings", "CODE_TEST"]
                                 .iter()
@@ -667,7 +665,7 @@ mod tests {
                 .enrich("private excerptOUTSIDE", &report())
                 .await
                 .unwrap_or_else(|e| panic!("CLI {provider} {e:?}"));
-            cli.assert_hits(1);
+            cli.assert_calls(1);
         }
     }
 }

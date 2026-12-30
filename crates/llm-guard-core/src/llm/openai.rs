@@ -219,16 +219,10 @@ mod tests {
                 let when = when
                     .method(POST)
                     .path(path)
-                    .body_contains("test/model")
-                    .body_contains("input_excerpt");
+                    .body_includes("test/model")
+                    .body_includes("input_excerpt");
                 if key.is_empty() {
-                    when.matches(|request| {
-                        request.headers.as_ref().is_none_or(|headers| {
-                            !headers
-                                .iter()
-                                .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
-                        })
-                    });
+                    when.header_missing("authorization");
                 } else {
                     when.header("authorization", format!("Bearer {key}"));
                 }
@@ -243,7 +237,7 @@ mod tests {
             let client = crate::build_client(&cfg).unwrap();
             let result = client.enrich("example", &empty_report()).await.unwrap();
             assert_eq!(result.label, "safe");
-            mock.assert_hits(1);
+            mock.assert_calls(1);
         }
     }
 
@@ -265,8 +259,8 @@ mod tests {
             settings.max_retries = 2;
             let client = crate::build_client(&settings).unwrap();
             assert!(client.enrich("hello", &empty_report()).await.is_err());
-            mock.assert_hits(1);
-            target.assert_hits(0);
+            mock.assert_calls(1);
+            target.assert_calls(0);
         }
     }
 
@@ -305,6 +299,6 @@ mod tests {
         let client = OpenAiClient::new(&settings).unwrap();
         let err = client.enrich("hello", &empty_report()).await.unwrap_err();
         assert!(err.to_string().contains("Chat completions API error"));
-        mock.assert_hits(2);
+        mock.assert_calls(2);
     }
 }

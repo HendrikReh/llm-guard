@@ -253,6 +253,6 @@ mod tests {
         let client = GeminiClient::new(&settings).unwrap();
         let err = client.enrich("hello", &empty_report()).await.unwrap_err();
         assert!(err.to_string().contains("Gemini API error"));
-        mock.assert_hits(2);
+        mock.assert_calls(2);
     }
 }

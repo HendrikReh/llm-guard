@@ -68,6 +68,7 @@ pub(super) fn client(settings: &LlmSettings) -> Result<Client> {
     validate(settings)?;
     let mut builder = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
         .user_agent(concat!("llm-guard/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(settings.timeout_secs.unwrap_or(30)))
         .resolve("localhost", SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));

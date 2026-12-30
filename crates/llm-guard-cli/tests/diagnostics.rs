@@ -59,7 +59,7 @@ fn malformed_model_content_is_private_in_scan_and_health() {
         .code(1)
         .stderr(contains("failed"));
     assert_private(health.get_output());
-    response.assert_hits(2);
+    response.assert_calls(2);
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn successful_review_keeps_the_verdict_and_only_logs_metadata() {
     let response = server.mock(|when, then| {
         when.method(POST)
             .header("x-goog-api-key", SECRET)
-            .body_contains(PROMPT);
+            .body_includes(PROMPT);
         then.status(200).json_body(serde_json::json!({
             "candidates": [{"content": {"parts": [
                 {"text": verdict.to_string()},
