@@ -1,0 +1,14 @@
+{
+  "risk_score": 0.0,
+  "risk_band": "low",
+  "normalized_len": 0,
+  "findings": [],
+  "family_contributions": [],
+  "breakdown": {
+    "raw_total": 0.0,
+    "adjusted_total": 0.0,
+    "length_factor": 0.5,
+    "family_contributions": []
+  },
+  "llm_verdict": null
+}

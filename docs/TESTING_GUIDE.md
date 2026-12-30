@@ -907,3 +907,9 @@ When contributing code:
 ## Desktop Inspector
 
 The native crate has a separate lockfile. Run `cargo test --locked --manifest-path inspector/Cargo.toml` and `cargo clippy --locked --manifest-path inspector/Cargo.toml --all-targets -- -D warnings`. GPUI tests use temporary profiles and headless windows. The core suite checks compatible chat endpoints with loopback servers. No provider keys are needed for these tests.
+
+## Legacy characterization
+
+[Golden JSON reports](../crates/llm-guard-cli/tests/fixtures/v0.10.0/) were captured from the unchanged v0.10.0 CLI at scanner revision `5b27698`, using bundled rules, UTF-8 stdin without a trailing newline and no provider. Run `cargo test --locked -p llm-guard-cli legacy` to compare both the core renderer and the CLI, including offsets, breakdown and exit status. The tail test calls the polling method directly to avoid timing-dependent sleeps.
+
+Lowercasing the first letter of the medium fixture adds a keyword match at the regex span, raising 55 to 61.25. Padding the Unicode low case to 800 scalar values changes its score from 20 to 40. Invalid syntax and medium risk both exit 2, but only a successful scan emits JSON. Initial empty and repeated tail snapshots emit nothing. Emptying a previously nonempty file emits one low report. Keep these cases as legacy comparisons when introducing new scoring or exit contracts.
