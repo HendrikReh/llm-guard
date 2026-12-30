@@ -33,3 +33,5 @@ Keep upstream license notices and source availability information with distribut
 ## Footprint
 
 Immediately after the lock updates (2a7c4c7), Cargo metadata counted 272 workspace packages and 580 Inspector packages, including development and build dependencies. Seven and 39 package names respectively had multiple versions. The normal dependency trees including their roots contained 157 packages for core and 193 for CLI. Reproduce in each workspace with `cargo metadata --locked --format-version 1 --filter-platform aarch64-apple-darwin` and count packages by name and version. For normal edges, count distinct package lines after removing repeat markers from `cargo tree --locked -p llm-guard-core -e normal --prefix none --target aarch64-apple-darwin`. These counts measure dependency scope.
+
+After provider extraction the same measurement gave 26 normal packages for core, down from 157. CLI had 194. The workspace and Inspector metadata counts were 273 and 581 respectively, with duplicate-name counts unchanged. The policy check rejects accidental provider or runtime dependencies in the normal core tree.

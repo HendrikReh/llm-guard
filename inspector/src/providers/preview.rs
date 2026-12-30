@@ -117,7 +117,7 @@ impl Preview {
         None
     }
 
-    fn details(&self, data: &llm_guard_core::llm::ReviewData, cx: &App) -> impl IntoElement {
+    fn details(&self, data: &llm_guard_providers::ReviewData, cx: &App) -> impl IntoElement {
         let row = |rule: String, span: String, weight: String| {
             h_flex()
                 .gap_3()
@@ -433,7 +433,8 @@ impl Inspector {
                             }
                         } else {
                             this.providers.invalidate();
-                            this.providers.verdict = Some(llm_guard_core::NoopLlmClient::verdict());
+                            this.providers.verdict =
+                                Some(llm_guard_providers::NoopLlmClient::verdict());
                             this.error = None;
                             cx.notify();
                         }
@@ -492,7 +493,7 @@ mod tests {
         test::{TestQueryExt, TestWindowExt},
         AnyWindowHandle, TestAppContext, WindowOptions,
     };
-    use llm_guard_core::llm::MAX_PROVIDER_EXCERPT_CHARS;
+    use llm_guard_providers::MAX_PROVIDER_EXCERPT_CHARS;
 
     fn with_inspector(
         cx: &mut TestAppContext,

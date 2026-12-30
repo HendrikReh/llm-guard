@@ -2,6 +2,7 @@
 members = [
     "crates/llm-guard-cli",
     "crates/llm-guard-core",
+    "crates/llm-guard-providers",
     "crates/llm-guard-credentials",
     "crates/llm-guard-web",
 ]

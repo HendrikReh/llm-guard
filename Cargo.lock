@@ -1180,6 +1180,7 @@ dependencies = [
  "httpmock",
  "llm-guard-core",
  "llm-guard-credentials",
+ "llm-guard-providers",
  "once_cell",
  "predicates",
  "proptest",
@@ -1204,18 +1205,12 @@ dependencies = [
  "async-trait",
  "criterion",
  "futures",
- "httpmock",
  "insta",
- "json5",
- "llm-guard-credentials",
  "once_cell",
  "proptest",
  "regex",
- "reqwest",
- "rig-core",
  "serde",
  "serde_json",
- "serde_yaml",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
@@ -1229,6 +1224,28 @@ dependencies = [
  "core-foundation",
  "security-framework",
  "thiserror 1.0.69",
+]
+
+[[package]]
+name = "llm-guard-providers"
+version = "0.10.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "httpmock",
+ "json5",
+ "llm-guard-core",
+ "llm-guard-credentials",
+ "once_cell",
+ "proptest",
+ "reqwest",
+ "rig-core",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

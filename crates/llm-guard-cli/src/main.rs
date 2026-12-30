@@ -8,11 +8,12 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use config::Config;
 mod migration;
-use llm_guard_core::llm::ProviderProfiles;
 use llm_guard_core::{
-    build_client, render_report, DefaultScanner, FileRuleRepository, LlmClient, OutputFormat,
-    RiskBand, RiskThresholds, RuleKind, RuleRepository, ScanReport, Scanner, ScoreBreakdown,
+    render_report, DefaultScanner, FileRuleRepository, OutputFormat, RiskBand, RiskThresholds,
+    RuleKind, RuleRepository, ScanReport, Scanner, ScoreBreakdown,
 };
+use llm_guard_providers::ProviderProfiles;
+use llm_guard_providers::{build_client, LlmClient};
 use tokio::{
     fs,
     io::{self, AsyncRead, AsyncReadExt},
@@ -865,7 +866,7 @@ async fn run_health(
 }
 
 async fn check_provider(
-    provider: &llm_guard_core::llm::ProviderProfile,
+    provider: &llm_guard_providers::ProviderProfile,
     perform_call: bool,
 ) -> Result<()> {
     let settings = provider.cli_settings()?;

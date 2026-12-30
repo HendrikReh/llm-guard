@@ -16,19 +16,11 @@ once_cell.workspace = true
 aho-corasick.workspace = true
 regex.workspace = true
 tracing.workspace = true
-# The Pages demo uses only the scanner and reporters.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-llm-guard-credentials = { path = "../llm-guard-credentials" }
-reqwest.workspace = true
-tokio.workspace = true
-rig = { package = "rig-core", version = "0.43", default-features = false }
-json5.workspace = true
-serde_yaml.workspace = true
-tempfile = "3"
 
 [dev-dependencies]
 futures = "0.3"
-httpmock = { version = "0.8.2", default-features = false }
+tokio.workspace = true
+tempfile = "3"
 proptest = { version = "1", default-features = false, features = ["std"] }
 insta = { version = "1", features = ["json"] }
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }

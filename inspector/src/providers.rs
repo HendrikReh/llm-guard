@@ -14,13 +14,13 @@ use gpui_kit::{
     prelude::*,
     px, App, Context, Div, Entity, FontWeight, SharedString, Window,
 };
-use llm_guard_core::{
+use llm_guard_core::LlmVerdict;
+use llm_guard_providers::{
     build_client,
     llm::{
         LlmSettings, PreparedReview, ProviderKind, ProviderProfile, ProviderProfiles,
         MAX_PROVIDER_EXCERPT_CHARS, MAX_PROVIDER_FINDINGS,
     },
-    LlmVerdict,
 };
 use std::path::PathBuf;
 

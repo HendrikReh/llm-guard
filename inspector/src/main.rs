@@ -536,7 +536,7 @@ fn init_app(cx: &mut App) {
 }
 
 fn main() -> anyhow::Result<()> {
-    use llm_guard_core::llm::ProviderProfiles;
+    use llm_guard_providers::ProviderProfiles;
     let config = match Options::parse().providers_config {
         Some(path) => {
             ProviderProfiles::load(&path)?;
@@ -607,7 +607,7 @@ mod tests {
             assert_eq!(cx.theme().is_dark(), initial);
             window.click("providers", cx);
             window.click("save-profile", cx);
-            let profiles = llm_guard_core::llm::ProviderProfiles::load(&config).unwrap();
+            let profiles = llm_guard_providers::ProviderProfiles::load(&config).unwrap();
             assert_eq!(profiles.default_provider.as_deref(), Some("ollama"));
             window.click("reload", cx);
             window.click("inspect", cx);

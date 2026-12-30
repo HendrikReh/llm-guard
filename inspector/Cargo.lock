@@ -4198,18 +4198,11 @@ dependencies = [
  "aho-corasick",
  "anyhow",
  "async-trait",
- "json5",
- "llm-guard-credentials",
  "once_cell",
  "regex",
- "reqwest",
- "rig-core",
  "serde",
  "serde_json",
- "serde_yaml",
- "tempfile",
  "thiserror 1.0.69",
- "tokio",
  "tracing",
 ]
 
@@ -4232,9 +4225,29 @@ dependencies = [
  "futures",
  "gpui-kit",
  "llm-guard-core",
+ "llm-guard-providers",
  "similar",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "llm-guard-providers"
+version = "0.10.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "json5",
+ "llm-guard-core",
+ "llm-guard-credentials",
+ "reqwest",
+ "rig-core",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

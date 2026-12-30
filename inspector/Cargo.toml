@@ -18,6 +18,7 @@ futures = "0.3"
 similar = "2.7"
 gpui-kit = "0.11.0"
 llm-guard-core = { path = "../crates/llm-guard-core" }
+llm-guard-providers = { path = "../crates/llm-guard-providers" }
 
 [dev-dependencies]
 tempfile = "3"

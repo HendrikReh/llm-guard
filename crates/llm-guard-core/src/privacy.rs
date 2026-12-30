@@ -4,7 +4,8 @@ use std::borrow::Cow;
 
 // Mask before taking windows so a boundary cannot expose part of a recognized value.
 // Keep the UTF-8 byte length unchanged: findings still point into the original input.
-pub(crate) fn mask_sensitive(input: &str) -> Cow<'_, str> {
+/// Replace recognized secrets while preserving byte offsets.
+pub fn mask_sensitive(input: &str) -> Cow<'_, str> {
     static SENSITIVE: Lazy<Regex> = Lazy::new(|| {
         Regex::new(concat!(
             r"(?i)[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}",

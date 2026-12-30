@@ -1,6 +1,6 @@
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use llm_guard_core::llm::{ProviderKind, ProviderProfile, ProviderProfiles};
 use llm_guard_credentials::ImportStore;
+use llm_guard_providers::{ProviderKind, ProviderProfile, ProviderProfiles};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{

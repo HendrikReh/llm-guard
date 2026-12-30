@@ -1,0 +1,27 @@
+[package]
+name = "llm-guard-providers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+llm-guard-core = { path = "../llm-guard-core" }
+llm-guard-credentials = { path = "../llm-guard-credentials" }
+reqwest.workspace = true
+tokio.workspace = true
+rig = { package = "rig-core", version = "0.43", default-features = false }
+json5.workspace = true
+serde_yaml.workspace = true
+tempfile = "3"
+
+[dev-dependencies]
+once_cell.workspace = true
+httpmock = { version = "0.8.2", default-features = false }
+proptest = { version = "1", default-features = false, features = ["std"] }

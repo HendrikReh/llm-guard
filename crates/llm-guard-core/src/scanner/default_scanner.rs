@@ -542,7 +542,7 @@ mod tests {
     proptest! {
         #[test]
         fn scanning_repeated_instructions_remains_stable(repetitions in 1usize..16) {
-            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
             let report = runtime.block_on(async move {
                 let repo = in_memory_rules_repo();
                 let scanner = DefaultScanner::new(repo);

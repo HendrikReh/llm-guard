@@ -275,7 +275,7 @@ cargo test -p llm-guard-cli --test scan_llm -- --nocapture
 
 **Why Ignored:** Require loopback networking for mock HTTP servers (not available in sandboxed environments)
 
-**Location:** `crates/llm-guard-core/src/llm/` (inline tests)
+**Location:** `crates/llm-guard-providers/src/llm/` (inline tests)
 
 **What They Test:**
 - **HTTP Client Behavior ([ADR-0003](./ADR/0003-optional-llm-integration.md)):**
@@ -314,7 +314,7 @@ cargo test gemini::tests -- --ignored
 
 **Why Ignored:** The rig adapter builder tests rely on `reqwest`'s TLS stack. In sandboxed macOS environments the default backend cannot access the Security framework, so the tests are skipped to keep the suite green.
 
-**Location:** `crates/llm-guard-core/src/llm/rig_adapter.rs`
+**Location:** `crates/llm-guard-providers/src/llm/rig_adapter.rs`
 
 **What They Test:**
 - Rig adapter OpenAI builder default model selection
@@ -450,7 +450,7 @@ fn test_cli_exit_code_high_risk() {
 
 ### Network Test Template
 
-**Location:** `crates/llm-guard-core/src/llm/` (inline tests)
+**Location:** `crates/llm-guard-providers/src/llm/` (inline tests)
 
 ```rust
 use wiremock::{MockServer, Mock, ResponseTemplate};

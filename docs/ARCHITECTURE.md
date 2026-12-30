@@ -4,9 +4,13 @@ This document summarises the moving pieces that turn raw prompt text into an act
 
 ## Provider changes in source builds
 
+Scanner consumers depend only on `llm-guard-core`. It exports the rules, scanner, checked values, typed errors, reports and byte-preserving masking helper. The CLI and Inspector also depend on `llm-guard-providers`, which imports core and the native credentials adapter. This direction keeps Tokio, HTTP, Rig, YAML and Keychain out of the normal scanner graph. The WASM bridge uses only core.
+
+Move provider imports from `llm_guard_core::llm` to `llm_guard_providers`. Legacy modules using both surfaces can use `use llm_guard_providers::compat as llm_guard_core;` during migration. The facade uses the same report types and request implementation as direct imports. For thresholds use `RiskThresholds::new(medium, high)?` and the matching accessors. See [migration guidance](MIGRATION.md) for credential changes.
+
 The CLI and Inspector resolve one profile before preparing a live request. The [native credential adapter](../crates/llm-guard-credentials/src/lib.rs) reads the selected environment variable or an existing macOS Keychain generic password scoped to the endpoint and account. The scanner never receives a credential store. The WebAssembly dependency graph excludes the adapter.
 
-Both applications use [prepared requests](../crates/llm-guard-core/src/llm/review.rs) and a [bounded transport](../crates/llm-guard-core/src/llm/transport.rs). Rig supplies request conversion for OpenAI, Anthropic and Azure with its HTTP and streaming adapters disabled. The response decoder reads only assistant text from bounded JSON. The same HTTP layer enforces destination policy, timeouts, redirects, retry limits and the 1 MiB body cap for all providers, including the standalone clients. Inspector retains the handoff from preview to confirmation. Local scans and the offline provider skip credential resolution.
+Both applications use [prepared requests](../crates/llm-guard-providers/src/llm/review.rs) and a [bounded transport](../crates/llm-guard-providers/src/llm/transport.rs). Rig supplies request conversion for OpenAI, Anthropic and Azure with its HTTP and streaming adapters disabled. The response decoder reads only assistant text from bounded JSON. The same HTTP layer enforces destination policy, timeouts, redirects, retry limits and the 1 MiB body cap for all providers, including the standalone clients. Inspector retains the handoff from preview to confirmation. Local scans and the offline provider skip credential resolution.
 
 ## CLI data flow
 
@@ -59,14 +63,14 @@ The [browser entry point](../crates/llm-guard-web/src/lib.rs) uses the bundled r
 | `inspector`                           | Provides the native macOS editor, revision comparison, profile settings and request preview.
 | `crates/llm-guard-core/src/scanner`   | Normalises rule data, performs keyword/regex scanning, and scores findings.
 | `crates/llm-guard-core/src/report.rs` | Renders human-readable and JSON summaries, including the risk band.
-| `crates/llm-guard-core/src/llm`       | Handles provider-specific verdict enrichment and rig.rs integration.
+| `crates/llm-guard-providers/src/llm`       | Handles provider-specific verdict enrichment and rig.rs integration.
 
 ## Key Design Choices
 
 - **Rule Repositories** — The `RuleRepository` trait lets us source detection rules from files, memory, or a remote service without touching scanner internals. `FileRuleRepository` caches parsed rules with `OnceCell`. The CLI calls `DefaultScanner::prepare` before reading input to compile and reuse matchers across snapshots.
 - **Scoring Heuristics** — `ScoreBreakdown` tracks raw vs. adjusted weight, a per-family contribution list, and the length normalisation factor. A dampening factor (default `0.5`) reduces the impact of repeated hits in the same rule family.
 - **Input limit** — The CLI reads stdin and files in 8 KB chunks and rejects oversized or invalid UTF-8 input. Tail mode uses the same [configurable limit](USAGE.md#input-limit), which defaults to 1,000,000 bytes.
-- **Provider requests** — [ReviewOptions](../crates/llm-guard-core/src/llm/review.rs) masks the full input before applying `max_excerpt_chars` (default 800). It takes the first `max_findings` matches in descending weight order (default eight). A zero limit leaves an empty list. With `include_scan_details: false`, the serialized scan context contains only the excerpt. The local report retains all findings.
+- **Provider requests** — [ReviewOptions](../crates/llm-guard-providers/src/llm/review.rs) masks the full input before applying `max_excerpt_chars` (default 800). It takes the first `max_findings` matches in descending weight order (default eight). A zero limit leaves an empty list. With `include_scan_details: false`, the serialized scan context contains only the excerpt. The local report retains all findings.
 - **Model verdicts** — The Rig adapter falls back to `unknown` for some malformed responses. A failed call produces a warning and a local CLI report with a null verdict.
 - **Exit Codes** — Risk bands map to `0` (low), `2` (medium), and `3` (high). CI/CD pipelines can gate deployments by capturing these codes.
 
@@ -84,6 +88,8 @@ crates/
     src/scanner/mod.rs    # Domain model & traits
     src/scanner/default_scanner.rs
     src/report.rs
+  llm-guard-credentials/  # macOS Keychain and environment adapter
+  llm-guard-providers/
     src/llm/              # Providers and settings
 rules/
   keywords.txt            # pipe-delimited keyword rules
