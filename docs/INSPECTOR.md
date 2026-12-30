@@ -145,7 +145,7 @@ Choose a saved profile by name, for example `llm-guard-cli scan --file examples/
 
 Ollama, oMLX, Hermes and OpenRouter use Chat Completions. Supply a server root, a versioned base ending in `/v1` or a complete URL ending in `/chat/completions`. Local presets permit keyless requests. Supply a profile-specific key when the server requires authentication.
 
-`timeout_secs` controls the request timeout (default 30). `max_retries` applies to Gemini and the four Chat Completions adapters (default 2, or 0 for Hermes). Rig handles OpenAI, Anthropic and Azure without that option. `project` and `workspace` are retained as legacy configuration values. Current adapters do not send them as routing headers.
+`timeout_secs` controls the request timeout (default 30). In current source builds, all live providers accept `max_retries` from 0 to 2. The default is 2 except for Hermes, which defaults to 0. Use **Allow HTTP for this private IP** only for an explicitly trusted private address. See [transport limits](USAGE.md#configuration). `project` and `workspace` are retained as legacy configuration values. Current adapters do not send them as routing headers.
 
 ## Credentials and private data
 

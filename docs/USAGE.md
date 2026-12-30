@@ -129,7 +129,11 @@ For both commands, selection uses `--provider`, then `LLM_GUARD_PROVIDER`, then 
 | `LLM_GUARD_PROJECT`, `LLM_GUARD_WORKSPACE` | `--project`, `--workspace` setting values |
 | `LLM_GUARD_API_VERSION` | Provider-specific API version when supported |
 | `LLM_GUARD_TIMEOUT_SECS` | Request timeout in seconds, default 30 |
-| `LLM_GUARD_MAX_RETRIES` | Retry limit for the standalone HTTP clients, including Gemini, OpenRouter, Ollama, oMLX and Hermes. The CLI’s Rig adapters do not use this setting. |
+| `LLM_GUARD_MAX_RETRIES` | Retry limit from 0 to 2. Defaults to 0 for Hermes and 2 for other live providers. Blank values defer to the profile or provider default. |
+
+Source builds require HTTPS for remote providers. Loopback HTTP works without an exception. To use a trusted private address over unencrypted HTTP, set `allow_private_http: true` alongside a literal `endpoint` such as `http://192.168.1.20:11434/v1` in the YAML profile. Only private IPv4 and unique-local IPv6 literals qualify. A different private endpoint needs its own approval. Use HTTPS for DNS names other than `localhost`.
+
+All provider requests reject redirects and limit responses to 1 MiB, including chunked replies. Each attempt defaults to 30 seconds. Only connection failures, timeouts before a response, HTTP 429 and server errors can trigger retries. Set `max_retries: 0` for operations with side effects. An optional review failure leaves the local report available.
 
 Prefer `api_key_env` to reference a provider-specific secret. `api_key` stores a literal key in plaintext. Local presets ignore `LLM_GUARD_API_KEY` to keep unrelated credentials away from local servers. See the [complete YAML example](../llm_providers.example.yaml).
 

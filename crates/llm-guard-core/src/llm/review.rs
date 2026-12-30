@@ -1,13 +1,12 @@
 //! A provider request can be inspected without sending it. The only user text it
 //! retains is the masked excerpt. A short prompt can fit in full.
 use super::{
-    gemini, openai, profiles, rig_adapter, GeminiClient, LlmSettings, OpenAiClient, ProviderKind,
+    gemini, openai, rig_adapter, transport, GeminiClient, LlmSettings, OpenAiClient, ProviderKind,
 };
 use crate::scanner::{LlmVerdict, RiskBand, ScanReport, Span};
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Result};
 use reqwest::{header::CONTENT_TYPE, Client, Request, RequestBuilder};
 use serde::Serialize;
-use std::time::Duration;
 
 #[derive(Clone, Serialize)]
 pub struct ReviewFinding {
@@ -122,9 +121,7 @@ impl PreparedReview {
         report: &ScanReport,
     ) -> Result<Option<Self>> {
         let kind = settings.provider_kind()?;
-        if let Some(endpoint) = &settings.endpoint {
-            profiles::validate_endpoint(endpoint)?;
-        }
+        transport::validate(settings)?;
         if kind == ProviderKind::Noop {
             return Ok(None);
         }
@@ -254,41 +251,16 @@ impl PreparedReview {
     /// Use the same URL, headers and serialized bytes for every attempt.
     pub async fn send(mut self) -> Result<LlmVerdict> {
         *self.request.body_mut() = Some(self.body.into());
-        let mut backoff = Duration::from_millis(200);
-        let mut remaining = self.max_retries;
-        let response = loop {
-            let attempt = self.request.try_clone().context("could not copy request")?;
-            match self.http.execute(attempt).await {
-                Ok(response) if response.status().is_success() => break response,
-                Ok(response) => {
-                    let status = response.status();
-                    let retryable = matches!(self.format, ReviewFormat::Gemini)
-                        || status.is_server_error()
-                        || status.as_u16() == 429;
-                    if remaining == 0 || !retryable {
-                        let api = match self.format {
-                            ReviewFormat::Chat => "Chat completions",
-                            ReviewFormat::Gemini => "Gemini",
-                            ReviewFormat::Rig(..) => "Model",
-                        };
-                        bail!("{api} API error ({status})");
-                    }
-                }
-                Err(error) if remaining == 0 && error.is_timeout() => {
-                    bail!("provider request timed out")
-                }
-                Err(_) if remaining == 0 => bail!("provider request failed"),
-                Err(_) => {}
-            }
-            remaining -= 1;
-            tokio::time::sleep(backoff).await;
-            backoff = (backoff * 2).min(Duration::from_secs(5));
+        let api = match self.format {
+            ReviewFormat::Chat => "Chat completions",
+            ReviewFormat::Gemini => "Gemini",
+            ReviewFormat::Rig(..) => "Model",
         };
-
+        let response = transport::execute(&self.http, self.request, self.max_retries, api).await?;
         match self.format {
-            ReviewFormat::Chat => openai::decode(response).await,
-            ReviewFormat::Gemini => gemini::decode(response).await,
-            ReviewFormat::Rig(kind, _) => rig_adapter::decode(response, kind).await,
+            ReviewFormat::Chat => openai::decode(&response),
+            ReviewFormat::Gemini => gemini::decode(&response),
+            ReviewFormat::Rig(kind, _) => rig_adapter::decode(&response, kind),
         }
         // Deserializer and SDK errors can include the response or request URL.
         .map_err(|_| anyhow::anyhow!("invalid provider response"))
@@ -313,6 +285,7 @@ mod tests {
             project: None,
             workspace: None,
             api_version: None,
+            private_http_endpoint: None,
             timeout_secs: Some(5),
             max_retries: 0,
             include_scan_details: true,

@@ -82,6 +82,7 @@ struct Form {
     max_excerpt_chars: Entity<InputState>,
     max_findings: Entity<InputState>,
     include_scan_details: Option<bool>,
+    allow_private_http: Option<bool>,
 }
 
 impl Form {
@@ -115,7 +116,7 @@ impl Form {
                     4 => "Environment variable",
                     5 => "Optional",
                     6 => "30",
-                    7 => "2",
+                    7 => "0 for Hermes, 2 otherwise",
                     _ => "",
                 };
                 cx.new(|cx| {
@@ -139,6 +140,7 @@ impl Form {
             max_excerpt_chars: limit_input(profile.max_excerpt_chars, MAX_PROVIDER_EXCERPT_CHARS),
             max_findings: limit_input(profile.max_findings, MAX_PROVIDER_FINDINGS),
             include_scan_details: profile.include_scan_details,
+            allow_private_http: profile.allow_private_http,
         }
     }
 
@@ -184,6 +186,7 @@ impl Form {
             max_findings: limit(&self.max_findings)
                 .context("Max findings must be zero or a positive whole number.")?,
             include_scan_details: self.include_scan_details,
+            allow_private_http: self.allow_private_http,
         };
         profile.validate()?;
         Ok(profile)
@@ -505,7 +508,17 @@ impl Inspector {
                     h_flex().flex_wrap().justify_between().gap_3()
                         .child(limit)
                         .child(findings)
-                        .child(details),
+                        .child(details)
+                        .child(Switch::new("allow-private-http")
+                            .small()
+                            .label("Allow HTTP for this private IP")
+                            .checked(state.form.allow_private_http.unwrap_or(false))
+                            .tooltip("Unencrypted. Applies only to a literal private IP in this profile.")
+                            .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                                this.providers.form.allow_private_http = Some(*checked);
+                                this.providers.confirm_delete = false;
+                                cx.notify();
+                            }))),
                 )
             });
         let form = v_flex().id("settings-form").overflow_y_scroll().min_h_0().flex_1().p_5().gap_3()
@@ -514,7 +527,7 @@ impl Inspector {
             .child(div().text_sm().text_color(theme.muted_foreground)
                 .child("Use a key variable or a literal key, never both. Saving rewrites the YAML file without comments. Only use trusted endpoints."))
             .child(div().text_sm().text_color(theme.muted_foreground)
-                .child("Deployment is for Azure. API version applies to Azure and Anthropic. Retries apply to Gemini and the compatible chat servers."))
+                .child("Deployment is for Azure. API version applies to Azure and Anthropic. Retries range from 0 to 2. Hermes defaults to 0."))
             .child(div().text_sm().text_color(theme.warning)
                 .child("For Hermes use an isolated inference server with tools disabled. A local gateway may forward data."));
         let actions = v_flex()

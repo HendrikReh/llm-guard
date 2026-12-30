@@ -23,6 +23,9 @@ pub struct ProviderProfile {
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+    /// Opt in only for this profile's literal private address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_private_http: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deployment: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -73,20 +76,6 @@ pub struct ProviderProfiles {
     pub providers: Vec<ProviderProfile>,
 }
 
-pub(super) fn validate_endpoint(value: &str) -> Result<()> {
-    let url = reqwest::Url::parse(value).context("invalid provider URL")?;
-    ensure!(
-        matches!(url.scheme(), "http" | "https")
-            && url.host().is_some()
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.query().is_none()
-            && url.fragment().is_none(),
-        "use an HTTP(S) base URL without credentials, query or fragment"
-    );
-    Ok(())
-}
-
 impl ProviderProfile {
     pub fn provider_name(&self) -> &str {
         self.provider.as_deref().unwrap_or(&self.name)
@@ -129,8 +118,16 @@ impl ProviderProfile {
                 "invalid key variable name"
             );
         }
+        ensure!(
+            self.max_retries
+                .is_none_or(|n| n <= super::transport::MAX_RETRIES),
+            "max_retries must be 0, 1 or 2"
+        );
         if let Some(endpoint) = &self.endpoint {
-            validate_endpoint(endpoint)?;
+            super::transport::validate_endpoint(
+                endpoint.trim(),
+                self.allow_private_http == Some(true),
+            )?;
         }
         Ok(())
     }
@@ -185,13 +182,12 @@ impl ProviderProfile {
                 }
             }
         }
-        // An agent gateway may cause side effects. Do not replay a request by default.
-        if kind == ProviderKind::Hermes {
-            values
-                .entry("LLM_GUARD_MAX_RETRIES".into())
-                .or_insert_with(|| "0".into());
-        }
-        let mut settings = LlmSettings::from_map(values)?;
+        let private_http_endpoint = self
+            .endpoint
+            .as_deref()
+            .filter(|_| self.allow_private_http == Some(true))
+            .map(|s| s.trim().to_owned());
+        let mut settings = LlmSettings::from_map_with_policy(values, private_http_endpoint)?;
         if let Some(include) = self.include_scan_details {
             settings.include_scan_details = include;
         }
@@ -341,10 +337,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn blank_retry_override_preserves_agent_policy_and_explicit_profile() {
+        let mut profile = ProviderProfile {
+            name: "hermes".into(),
+            ..Default::default()
+        };
+        let vars = HashMap::from([("LLM_GUARD_MAX_RETRIES".into(), "  ".into())]);
+        assert_eq!(profile.settings().unwrap().max_retries, 0);
+        assert_eq!(profile.resolve(vars.clone()).unwrap().max_retries, 0);
+        profile.max_retries = Some(1);
+        assert_eq!(profile.resolve(vars).unwrap().max_retries, 1);
+    }
+
+    #[test]
     fn legacy_yaml_and_named_profiles_round_trip_without_process_changes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("profiles.yaml");
-        fs::write(&path,"- name: azure\n  deployment: security-deployment\n  endpoint: https://example.com\n  timeout_secs: 60\n  max_retries: 4\n  api_key: test-key\n  project: project\n  workspace: workspace\n  api_version: 2024-02-01\n").unwrap();
+        fs::write(&path,"- name: azure\n  deployment: security-deployment\n  endpoint: https://example.com\n  timeout_secs: 60\n  max_retries: 2\n  api_key: test-key\n  project: project\n  workspace: workspace\n  api_version: 2024-02-01\n").unwrap();
         let original = ProviderProfiles::load(&path).unwrap();
         let settings = original.get("Azure").unwrap().settings().unwrap();
         assert!(settings.include_scan_details);
@@ -352,7 +361,7 @@ mod tests {
         assert_eq!(settings.max_findings, 8);
         assert_eq!(settings.deployment.as_deref(), Some("security-deployment"));
         assert_eq!(settings.timeout_secs, Some(60));
-        assert_eq!(settings.max_retries, 4);
+        assert_eq!(settings.max_retries, 2);
         assert_eq!(settings.project.as_deref(), Some("project"));
         assert_eq!(settings.workspace.as_deref(), Some("workspace"));
         assert_eq!(settings.api_version.as_deref(), Some("2024-02-01"));

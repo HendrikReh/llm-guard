@@ -30,12 +30,14 @@ Avoid sensitive prompts, especially in the browser demo, live requests and logs.
 
 ## Configuration and trust
 
+Source builds use a shared transport for the CLI and Inspector. HTTPS is required off loopback except by [explicit private IP approval](USAGE.md#configuration). Plain HTTP bypasses system proxies. The client pins `localhost` to IPv4 loopback and accepts IPv6 loopback as `[::1]`. It never uses DNS to grant an HTTP exception. Unencrypted HTTP can expose prompts and keys to anyone on the path. Responses are capped at 1 MiB before parsing. Redirects and rejected credentials are never retried. Default retry counts are zero for Hermes and two for other live providers.
+
 **For a local-only scan, omit `--with-llm`.** In v0.10.0, profiles can shadow built-in names, including `noop`. Missing or blank provider files silently select defaults even for explicit paths. A missing local profile can therefore leave OpenAI selected when a generic key is available. Verify the actual file and the selected destination before using provider commands.
 
 - The CLI embeds the default rules. `--rules-dir` selects a replacement pack. Use trusted files and check the output of `list-rules`. Missing or empty packs fail.
 - Run provider commands only in a trusted working directory. Review `llm_providers.yaml` or pass a known profile file with `--providers-config`. A configured endpoint can receive prompts and credentials.
 - Use `api_key_env` to reference a separate environment variable for each provider. A literal `api_key` is stored in plaintext. Keep private configuration out of Git. A local endpoint can forward requests. Use a tool-disabled Hermes instance for untrusted text.
-- The CLI's live adapters default to a 30-second request timeout. Gemini, OpenRouter, Ollama, oMLX and Hermes support retries. Hermes profiles normally default to zero. Set `LLM_GUARD_MAX_RETRIES=0` explicitly for Hermes because a blank value can select two retries. The Rig adapters do not use `LLM_GUARD_MAX_RETRIES`.
+- In v0.10.0 the CLI's live adapters default to a 30-second request timeout. Gemini, OpenRouter, Ollama, oMLX and Hermes support retries. Hermes profiles normally default to zero. Set `LLM_GUARD_MAX_RETRIES=0` explicitly for Hermes because a blank value can select two retries. The Rig adapters do not use `LLM_GUARD_MAX_RETRIES`.
 - A model verdict never changes the heuristic score. A failed live verdict request produces a warning and a local report with a null verdict. If you require a verdict, check the field explicitly.
 
 See [usage](USAGE.md) and [verification](TESTING_GUIDE.md).

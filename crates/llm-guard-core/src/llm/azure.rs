@@ -1,11 +1,9 @@
 use super::{LlmClient, LlmSettings};
 use crate::scanner::{LlmVerdict, ScanReport};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
-use tokio::time::sleep;
 
 #[derive(Clone)]
 pub struct AzureOpenAiClient {
@@ -48,12 +46,7 @@ impl AzureOpenAiClient {
             api_version
         );
 
-        let http = Client::builder()
-            .user_agent(concat!("llm-guard/", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(settings.timeout_secs.unwrap_or(30)))
-            .build()
-            .context("failed to build Azure OpenAI HTTP client")?;
-
+        let http = super::transport::client(settings)?;
         Ok(Self {
             http,
             url,
@@ -82,60 +75,32 @@ impl LlmClient for AzureOpenAiClient {
             max_tokens: 200,
         };
 
-        let mut attempt = 0u32;
-        let mut backoff = Duration::from_millis(200);
-        loop {
-            let response = self
-                .http
-                .post(&self.url)
-                .header("api-key", &self.api_key)
-                .json(&payload)
-                .send()
-                .await;
+        let request = self
+            .http
+            .post(&self.url)
+            .header("api-key", &self.api_key)
+            .json(&payload)
+            .build()
+            .map_err(|_| anyhow!("could not build provider request"))?;
+        let response =
+            super::transport::execute(&self.http, request, self.max_retries, "Azure OpenAI")
+                .await?;
+        let chat: ChatCompletionResponse = serde_json::from_slice(&response)
+            .map_err(|_| anyhow!("failed to parse Azure OpenAI response"))?;
+        let content = chat
+            .choices
+            .into_iter()
+            .find_map(|choice| choice.message.content)
+            .ok_or_else(|| anyhow!("Azure OpenAI response missing message content"))?;
 
-            let response = match response {
-                Ok(resp) => resp,
-                Err(_) => {
-                    if attempt >= self.max_retries {
-                        bail!("failed to call Azure OpenAI chat completions API");
-                    }
-                    sleep(backoff).await;
-                    backoff = (backoff * 2).min(Duration::from_secs(5));
-                    attempt += 1;
-                    continue;
-                }
-            };
+        let verdict: ModelVerdict = serde_json::from_str(&content)
+            .map_err(|_| anyhow!("expected JSON verdict from Azure OpenAI response"))?;
 
-            if !response.status().is_success() {
-                if attempt >= self.max_retries {
-                    let status = response.status();
-                    bail!("Azure OpenAI API error ({status})");
-                }
-                sleep(backoff).await;
-                backoff = (backoff * 2).min(Duration::from_secs(5));
-                attempt += 1;
-                continue;
-            }
-
-            let chat: ChatCompletionResponse = response
-                .json()
-                .await
-                .map_err(|_| anyhow!("failed to parse Azure OpenAI response"))?;
-            let content = chat
-                .choices
-                .into_iter()
-                .find_map(|choice| choice.message.content)
-                .ok_or_else(|| anyhow!("Azure OpenAI response missing message content"))?;
-
-            let verdict: ModelVerdict = serde_json::from_str(&content)
-                .map_err(|_| anyhow!("expected JSON verdict from Azure OpenAI response"))?;
-
-            return Ok(LlmVerdict {
-                label: verdict.label,
-                rationale: verdict.rationale,
-                mitigation: verdict.mitigation,
-            });
-        }
+        Ok(LlmVerdict {
+            label: verdict.label,
+            rationale: verdict.rationale,
+            mitigation: verdict.mitigation,
+        })
     }
 }
 
@@ -189,6 +154,7 @@ mod tests {
             deployment: None,
             project: None,
             workspace: None,
+            private_http_endpoint: None,
             timeout_secs: Some(5),
             max_retries: 0,
             include_scan_details: true,

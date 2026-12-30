@@ -9,7 +9,6 @@ use rig::providers::azure::AzureOpenAIAuth;
 use rig::providers::{anthropic, azure, openai};
 use rig::OneOrMany;
 use serde_json::json;
-use tracing::instrument::WithSubscriber;
 
 const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
 const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-4-5";
@@ -22,7 +21,6 @@ struct RigCompletionConfig {
     review: super::ReviewOptions,
     temperature: Option<f64>,
     max_tokens: u64,
-    timeout: std::time::Duration,
     force_json_mime: bool,
 }
 
@@ -30,6 +28,7 @@ pub struct RigLlmClient {
     model: Box<dyn CompletionModelDyn + Send + Sync>,
     config: RigCompletionConfig,
     model_id: String,
+    settings: LlmSettings,
 }
 
 impl RigLlmClient {
@@ -161,13 +160,13 @@ impl RigLlmClient {
         force_json_mime: bool,
     ) -> Self {
         Self {
+            settings: settings.clone(),
             model,
             config: RigCompletionConfig {
                 provider_label,
                 review: settings.review_options(),
                 temperature,
                 max_tokens: MAX_OUTPUT_TOKENS,
-                timeout: std::time::Duration::from_secs(settings.timeout_secs.unwrap_or(30)),
                 force_json_mime,
             },
             model_id,
@@ -217,6 +216,15 @@ pub(super) fn prepare(
     data: ReviewData,
 ) -> Result<PreparedReview> {
     let client = RigLlmClient::for_kind(kind, settings)?;
+    prepare_request(&client, kind, settings, data)
+}
+
+fn prepare_request(
+    client: &RigLlmClient,
+    kind: ProviderKind,
+    settings: &LlmSettings,
+    data: ReviewData,
+) -> Result<PreparedReview> {
     // Retain the SDK options without retaining a second client or its credentials.
     let template = client.request(String::new());
     let base = settings
@@ -225,11 +233,8 @@ pub(super) fn prepare(
         .or_else(|| kind.default_endpoint())
         .context("missing provider endpoint")?
         .trim_end_matches('/');
-    let http = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(client.config.timeout)
-        .build()?;
-    let model = client.model_id;
+    let http = super::transport::client(settings)?;
+    let model = client.model_id.clone();
     let post = match kind {
         ProviderKind::OpenAi => http
             .post(format!("{base}/responses"))
@@ -264,7 +269,7 @@ pub(super) fn prepare(
         ReviewFormat::Rig(kind, Box::new(template)),
         http,
         post,
-        0,
+        settings.max_retries,
         client.config.review,
     )
 }
@@ -297,32 +302,28 @@ pub(super) fn encode(
             for message in request.chat_history {
                 messages.extend(Vec::<openai::Message>::try_from(message)?);
             }
-            json!({"model": model, "messages": messages, "temperature": request.temperature})
+            json!({"model": model, "messages": messages, "temperature": request.temperature, "max_tokens": request.max_tokens})
         }
         _ => bail!("unsupported review provider"),
     };
     Ok(serde_json::to_string_pretty(&payload)?)
 }
 
-pub(super) async fn decode(response: reqwest::Response, kind: ProviderKind) -> Result<LlmVerdict> {
+pub(super) fn decode(response: &[u8], kind: ProviderKind) -> Result<LlmVerdict> {
     use rig::completion::CompletionResponse;
     let choice = match kind {
-        ProviderKind::OpenAi => CompletionResponse::try_from(
-            response
-                .json::<openai::responses_api::CompletionResponse>()
-                .await?,
-        )
+        ProviderKind::OpenAi => CompletionResponse::try_from(serde_json::from_slice::<
+            openai::responses_api::CompletionResponse,
+        >(response)?)
         .map(|r| r.choice),
-        ProviderKind::Anthropic => CompletionResponse::try_from(
-            response
-                .json::<anthropic::completion::CompletionResponse>()
-                .await?,
-        )
+        ProviderKind::Anthropic => CompletionResponse::try_from(serde_json::from_slice::<
+            anthropic::completion::CompletionResponse,
+        >(response)?)
         .map(|r| r.choice),
-        ProviderKind::Azure => {
-            CompletionResponse::try_from(response.json::<openai::CompletionResponse>().await?)
-                .map(|r| r.choice)
-        }
+        ProviderKind::Azure => CompletionResponse::try_from(serde_json::from_slice::<
+            openai::CompletionResponse,
+        >(response)?)
+        .map(|r| r.choice),
         _ => bail!("unsupported review provider"),
     };
     let label = match kind {
@@ -344,33 +345,11 @@ pub(super) async fn decode(response: reqwest::Response, kind: ProviderKind) -> R
 #[async_trait]
 impl LlmClient for RigLlmClient {
     async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
-        let request = self.request(self.config.review.scan_context(input, report));
-
-        // Rig records prompts and responses in tracing spans. Suppress those
-        // spans while polling the SDK, even for callers with trace enabled.
-        let call = async { self.model.completion(request).await }
-            .with_subscriber(tracing::Dispatch::none());
-        let completion = tokio::time::timeout(self.config.timeout, call)
+        let kind = self.settings.provider_kind()?;
+        let data = self.config.review.data(input, report);
+        prepare_request(self, kind, &self.settings, data)?
+            .send()
             .await
-            .context("LLM completion timed out")?;
-        let response = match completion {
-            Ok(response) => response,
-            Err(CompletionError::ResponseError(text))
-                if text.contains("no message") && text.contains("empty") =>
-            {
-                tracing::warn!(
-                    "rig {} completion returned empty response; falling back",
-                    self.config.provider_label
-                );
-                return Ok(fallback_verdict(self.config.provider_label));
-            }
-            Err(_) => bail!(
-                "rig {} completion request failed",
-                self.config.provider_label
-            ),
-        };
-
-        verdict_from_choice(response.choice, self.config.provider_label)
     }
 }
 
@@ -558,6 +537,7 @@ mod tests {
             deployment: None,
             project: None,
             workspace: None,
+            private_http_endpoint: None,
             timeout_secs: Some(30),
             max_retries: 0,
             include_scan_details: true,
@@ -587,7 +567,7 @@ mod tests {
         let client = RigLlmClient::new_openai(&settings).expect("client should be constructed");
         assert_eq!(client.config.provider_label, "openai");
         assert_eq!(client.model_id, "gpt-test");
-        assert_eq!(client.config.timeout.as_secs(), 30);
+        assert_eq!(client.settings.timeout_secs.unwrap_or(30), 30);
     }
 
     #[test]
@@ -611,6 +591,7 @@ mod tests {
             deployment: None,
             project: None,
             workspace: None,
+            private_http_endpoint: None,
             timeout_secs: Some(30),
             max_retries: 0,
             include_scan_details: true,

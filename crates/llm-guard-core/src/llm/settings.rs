@@ -7,6 +7,8 @@ pub struct LlmSettings {
     pub provider: String,
     pub api_key: String,
     pub endpoint: Option<String>,
+    /// Exact profile URL approved for private-network HTTP, if any.
+    pub private_http_endpoint: Option<String>,
     pub model: Option<String>,
     pub deployment: Option<String>,
     pub project: Option<String>,
@@ -69,6 +71,13 @@ impl LlmSettings {
     }
 
     pub(super) fn from_map(vars: HashMap<String, String>) -> Result<Self> {
+        Self::from_map_with_policy(vars, None)
+    }
+
+    pub(super) fn from_map_with_policy(
+        vars: HashMap<String, String>,
+        private_http_endpoint: Option<String>,
+    ) -> Result<Self> {
         let get_trimmed = |key: &str| -> Option<String> {
             vars.get(key)
                 .map(|v| v.trim())
@@ -102,11 +111,16 @@ impl LlmSettings {
             .map(|v| v.parse::<u32>())
             .transpose()
             .context("invalid LLM retry count")?
-            .unwrap_or(2);
+            .unwrap_or(if kind == super::ProviderKind::Hermes {
+                0
+            } else {
+                super::transport::MAX_RETRIES
+            });
         anyhow::ensure!(timeout_secs != Some(0), "timeout_secs must be positive");
         let api_version = get_trimmed(Self::API_VERSION_ENV);
 
-        Ok(Self {
+        let settings = Self {
+            private_http_endpoint,
             provider,
             api_key,
             endpoint,
@@ -120,7 +134,9 @@ impl LlmSettings {
             max_excerpt_chars: super::MAX_PROVIDER_EXCERPT_CHARS,
             max_findings: super::MAX_PROVIDER_FINDINGS,
             api_version,
-        })
+        };
+        super::transport::validate(&settings)?;
+        Ok(settings)
     }
 }
 
@@ -138,6 +154,36 @@ mod tests {
     fn with_env_lock<F: FnOnce()>(func: F) {
         let _guard = ENV_LOCK.lock().unwrap();
         func();
+    }
+
+    #[test]
+    fn hermes_defaults_after_trimming_in_environment_constructor() {
+        with_env_lock(|| {
+            let keys = [
+                LlmSettings::PROVIDER_ENV,
+                LlmSettings::RETRIES_ENV,
+                LlmSettings::ENDPOINT_ENV,
+                LlmSettings::TIMEOUT_ENV,
+            ];
+            let saved = keys.map(env::var_os);
+            env::set_var(keys[0], " hermes-agent ");
+            env::set_var(keys[2], " ");
+            env::set_var(keys[3], " ");
+            for retries in ["", "  ", "0", "1", "2"] {
+                env::set_var(keys[1], retries);
+                let settings = LlmSettings::from_env().unwrap();
+                assert_eq!(settings.max_retries, retries.parse().unwrap_or(0));
+            }
+            env::remove_var(keys[1]);
+            assert_eq!(LlmSettings::from_env().unwrap().max_retries, 0);
+            for (key, value) in keys.into_iter().zip(saved) {
+                if let Some(value) = value {
+                    env::set_var(key, value)
+                } else {
+                    env::remove_var(key)
+                }
+            }
+        });
     }
 
     #[test]
@@ -209,14 +255,14 @@ mod tests {
             env::set_var(LlmSettings::PROVIDER_ENV, "openai");
             env::set_var(LlmSettings::API_KEY_ENV, "secret");
             env::set_var(LlmSettings::TIMEOUT_ENV, "45");
-            env::set_var(LlmSettings::RETRIES_ENV, "5");
+            env::set_var(LlmSettings::RETRIES_ENV, "2");
             env::set_var(LlmSettings::API_VERSION_ENV, "2024-07-01");
             env::set_var(LlmSettings::DEPLOYMENT_ENV, "deployment");
             env::set_var(LlmSettings::PROJECT_ENV, "project");
             env::set_var(LlmSettings::WORKSPACE_ENV, "workspace");
             let settings = LlmSettings::from_env().expect("should parse timeout/retries");
             assert_eq!(settings.timeout_secs, Some(45));
-            assert_eq!(settings.max_retries, 5);
+            assert_eq!(settings.max_retries, 2);
             assert_eq!(settings.api_version.as_deref(), Some("2024-07-01"));
             assert_eq!(settings.deployment.as_deref(), Some("deployment"));
             assert_eq!(settings.project.as_deref(), Some("project"));
@@ -244,10 +290,10 @@ mod tests {
                 Just("noop".to_string()),
             ],
             api_key in proptest::option::of(trimmed_string()),
-            endpoint in proptest::option::of(trimmed_string()),
+            endpoint in proptest::option::of(Just("https://example.org".to_owned())),
             model in proptest::option::of(trimmed_string()),
             timeout in proptest::option::of(1u64..120u64),
-            retries in proptest::option::of(0u32..6u32)
+            retries in proptest::option::of(0u32..3u32)
         ) {
             let mut vars = HashMap::new();
             vars.insert(

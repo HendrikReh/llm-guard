@@ -5,7 +5,6 @@ use anyhow::{anyhow, bail, Context, Result};
 use async_trait::async_trait;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
 
 #[derive(Clone)]
 pub struct GeminiClient {
@@ -43,12 +42,7 @@ impl GeminiClient {
             base.trim_end_matches('/'),
             model
         );
-        let http = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("llm-guard/", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(settings.timeout_secs.unwrap_or(30)))
-            .build()
-            .context("failed to build Gemini HTTP client")?;
+        let http = super::transport::client(settings)?;
         Ok(Self {
             http,
             url,
@@ -98,11 +92,9 @@ impl LlmClient for GeminiClient {
     }
 }
 
-pub(super) async fn decode(response: reqwest::Response) -> Result<LlmVerdict> {
-    let message: GeminiResponse = response
-        .json()
-        .await
-        .context("failed to parse Gemini response")?;
+pub(super) fn decode(response: &[u8]) -> Result<LlmVerdict> {
+    let message: GeminiResponse =
+        serde_json::from_slice(response).context("failed to parse Gemini response")?;
 
     let content = message
         .candidates
@@ -193,6 +185,7 @@ mod tests {
             deployment: None,
             project: None,
             workspace: None,
+            private_http_endpoint: None,
             timeout_secs: Some(5),
             max_retries: 0,
             include_scan_details: true,

@@ -6,6 +6,7 @@ mod profiles;
 mod review;
 mod rig_adapter;
 mod settings;
+mod transport;
 
 use anyhow::{bail, Result};
 use async_trait::async_trait;
@@ -51,9 +52,7 @@ impl LlmClient for NoopLlmClient {
 
 pub fn build_client(settings: &LlmSettings) -> Result<Box<dyn LlmClient>> {
     let kind = ProviderKind::from_provider(settings.provider.trim())?;
-    if let Some(endpoint) = &settings.endpoint {
-        profiles::validate_endpoint(endpoint)?;
-    }
+    transport::validate(settings)?;
     match kind {
         ProviderKind::OpenRouter
         | ProviderKind::Ollama
@@ -175,3 +174,6 @@ mod tests {
         assert_eq!(value["top_findings"][0]["rule_id"], "CODE_TEST");
     }
 }
+
+#[cfg(test)]
+mod transport_tests;
