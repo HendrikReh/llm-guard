@@ -151,7 +151,7 @@ Use `--with-llm` for optional review. Provider failure leaves the local band and
 
 An unavailable or offline required verdict produces `status: failed`, `reason: required_verdict` and exit 1. Only the nested `local` object has a score and band. A returned model label never changes the heuristic score. For an offline rehearsal, `llm-guard-cli scan --json --require-llm --provider noop --file examples/prompt_safe.txt` returns this failure without a network request.
 
-The released v0.10.0 CLI has no report version and can exit 2 on invalid syntax.
+The released v0.10.0 CLI has no report version and can exit 2 on invalid syntax. See the [sample reader and rollback procedure](MIGRATION.md#read-v1-reports-from-automation) before switching automation.
 
 This source-build example requires `jq` and handles nonzero scan results even with `set -e`. Keep any reports containing prompt excerpts private.
 

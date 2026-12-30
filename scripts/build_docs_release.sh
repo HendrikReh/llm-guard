@@ -12,3 +12,5 @@ release=$(mktemp -d "$PWD/target/docs-release.XXXXXX")
 trap 'rm -rf -- "$release"' EXIT
 git archive "$revision" | tar -xf - -C "$release"
 CARGO_TARGET_DIR="$PWD/target/docs-tag" cargo build --locked --manifest-path "$release/Cargo.toml" -p llm-guard-cli
+# Keep the reader from the same verified archive for downstream compatibility tests.
+cp "$release/site/app.js" "$PWD/target/docs-tag/app.js"

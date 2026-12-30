@@ -61,6 +61,20 @@ function showFinding(finding, bytes) {
   byId("findings").append(row);
 }
 
+// This UI consumes the local WASM scanner's standard legacy-v1 reports.
+function isLocalReport(report) {
+  if (report?.schema_version !== 1 || report.status !== "complete" || report.scoring !== "legacy-v1"
+      || report.disclosure !== "standard" || report.review !== "off" || report.provider_status !== "not_requested") {
+    return false;
+  }
+  const score = report.risk_score;
+  const { medium, high } = report.policy ?? {};
+  if (![score, medium, high].every(Number.isFinite) || score < 0 || score > 100
+      || medium < 0 || medium >= high || high > 100) return false;
+  const band = score >= high ? "high" : score >= medium ? "medium" : "low";
+  return report.risk_band === band && report.exit_code === { low: 0, medium: 2, high: 3 }[band];
+}
+
 async function analyze() {
   if (run.disabled) return;
   const text = input.value;
@@ -70,8 +84,7 @@ async function analyze() {
     const json = await scan(text);
     if (revision !== request) return;
     const report = JSON.parse(json);
-    if (report.schema_version !== 1 || report.status !== "complete" || report.scoring !== "legacy-v1"
-        || report.provider_status !== "not_requested" || report.exit_code !== {low: 0, medium: 2, high: 3}[report.risk_band]) {
+    if (!isLocalReport(report)) {
       throw new Error("Unsupported or incomplete scan report");
     }
     const { risk_score, risk_band, findings, breakdown, total_findings, findings_truncated } = report;

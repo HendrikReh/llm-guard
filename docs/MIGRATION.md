@@ -20,7 +20,7 @@ Preview is the default. It counts keys without opening Keychain or contacting a 
 
 Rollback after replacement switches imported accounts to environment references such as `LLM_GUARD_IMPORTED_KEY_1`, numbered by position. Supply these variables independently before using a provider again. Imported entries remain available in Keychain. After an interrupted import with an unchanged original, rollback removes only staged items matching the transaction label. If either file has changed, review it manually before proceeding. No command restores plaintext or erases existing backups.
 
-The table describes the remaining migration design. Current flags are in the [CLI guide](USAGE.md).
+The table summarizes the transition. Candidate scoring and canonical packs remain opt-in in source builds. Current flags are in the [CLI guide](USAGE.md).
 
 ## Transition contracts
 
@@ -67,8 +67,40 @@ Use minimal disclosure for identity, policy, score, band and counts. Standard ad
 | Detector could not finish | incomplete | Unavailable |
 | Optional provider unavailable | complete with explicit warning | Authoritative |
 | Required provider unavailable | failed operation with provider status | Retain completed local result separately |
+| Interrupted operation | cancelled | Unavailable |
 
 The source flag `--require-llm` requests a live review and requires an explicit `--provider`. An offline placeholder cannot satisfy it. Treat `failed` with `reason: required_verdict` as exit 1 even when `local.risk_band` is low. Treat a cancelled operation as unassessed. Tail remains snapshot-based and emits one JSON record per changed snapshot.
+
+## Read v1 reports from automation
+
+Use the [sample Node.js reader](../examples/read-report.mjs) with the source CLI. Run this from the checkout after `just migration-local`. Save the scanner's exit even when the shell uses `set -e`. A medium or high result also makes the reader return a nonzero exit.
+
+```sh
+scan_exit=0
+report=$(target/debug/llm-guard-cli scan --json --disclosure minimal --file examples/prompt_safe.txt) || scan_exit=$?
+printf '%s\n' "$report" | node examples/read-report.mjs "$scan_exit"
+```
+
+The example prints a low decision and exits 0. For a single scan, `readScan(json, processExit)` checks the report major, review state, scoring units, thresholds, band and both exits. It supports `legacy-v1` and `candidate-v2`. Supply a separate interpretation for custom or external scores. For tail output, buffer through the newline and call `readSnapshot(line)` for each record. Discard a partial last line. The final process exit cannot validate earlier snapshots.
+
+| Input | Reader behavior |
+| --- | --- |
+| Known major with additional fields | Ignore unused fields, including new policy metadata |
+| Completed scan, optional review unavailable | Return the local band and provider status |
+| Rejected, incomplete, failed or cancelled | Return status and exit 1 without a band, even if a nested local result exists |
+| Unversioned, unknown major, invalid decision or inconsistent exit | Reject the input. The command writes a generic diagnostic and exits 1. |
+| CLI syntax error | Handle scanner exit 64 before parsing. No report exists. |
+
+The reader checks the fields it uses. Keep [strict schema validation](../schemas/scan-report-v1.schema.json) in producer tests. A schema that forbids additional properties would reject compatible additions in downstream clients. Independently enforce any required review mode and approved rules for your deployment.
+
+### Upgrade and roll back a local scanner
+
+1. Save the original binary, its arguments, a secret-free configuration and the exact legacy rule files. Record the revision and hashes. The tag and current source can both report engine version `0.10.0`. Use the report major to select a reader. Keep unversioned input on an explicitly selected legacy path.
+2. Stage the new binary alongside the old one. Run `config validate` and `config show` with the explicit [v1 example](../examples/settings-v1.toml). Check effective values and origins. Keep review disabled for replay. Test your upgraded reader before switching producers. The v0.10.0 browser can display a score from an unknown major or a failed record that still has legacy fields. Deploy the browser and its WASM together.
+3. Replay the original files with `--rules-dir` first. Then [convert the directory](RULE_AUTHORING.md#versioned-json-packs) and compare `pack-pin --file` with an independently reviewed pin. Stage the file beside a [manifest](../examples/bundled.manifest.json) and set the layer's `file` to its relative path. Replace `--rules-dir` with `scan --pack-manifest PATH`. Verify `pack.sources` against the approved pins and `rules_sha256` against the effective pack digest. Legacy files and converted packs use different digest inputs.
+4. Compare exits, scores, bands, counts and evidence on synthetic cases. Use masked disclosure only when comparing synthetic excerpts. On pin mismatch or unexpected drift, stop the upgrade. Restore the original binary, matching reader, arguments and unmodified files. Replay the same cases and require the original output. Keep live review disabled until destinations and credentials have been checked again. [Credential rollback](#import-a-legacy-credential) is separate.
+
+`just migration-local` rehearses this switch in a temporary directory on Apple Silicon. It compares all legacy report fields for the six frozen pilot inputs and the medium and high regression fixtures, changes one rule to trigger a pin failure, then repeats the original v0.10.0 scans. It also checks the syntax exit change from 2 to 64. This is a local compatibility test. It does not install a package, modify user settings, access Keychain or contact a provider.
 
 ## Compatibility and rollout
 
@@ -89,7 +121,7 @@ Source builds expose scanner and report types through the crate root. After migr
 
 Run `cargo run --locked -p llm-guard-core --example extend` for the [downstream example](../crates/llm-guard-core/examples/extend.rs). A trusted `Detector` replaces one named rule’s matcher and emits nonempty, ordered, non-overlapping byte spans. Invalid spans, duplicate bindings and missing IDs fail explicitly. Reload preserves bindings. A `ScoringStrategy` derives a checked final score from the complete breakdown. The configured thresholds map that score to the band. The breakdown still describes the built-in contributions and its own score method returns the baseline. Extensions are trusted in-process Rust code and must bound their own work.
 
-Explicit v1 scans attach an optional `pack` identity to `ScanReport`. Prefer constructors, or add `pack: None` to legacy struct literals. Existing unversioned CLI reports keep their shape. See [manifest semantics](RULE_AUTHORING.md#pin-and-compose-v1-packs).
+Explicit v1 scans attach an optional `pack` identity to `ScanReport`. Use the constructors described above. For an unversioned representation of a legacy scan, call `render_report(&report, OutputFormat::Json)?`. The source CLI writes the versioned format. See [manifest semantics](RULE_AUTHORING.md#pin-and-compose-v1-packs).
 
 ### Trying candidate scoring
 

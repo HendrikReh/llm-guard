@@ -20,7 +20,7 @@ The [browser scanner](https://hendrikreh.github.io/llm-guard/#scanner) runs the 
 
 > **Proof of concept.** Rule matching can miss harmful prompts and flag legitimate ones. A low score cannot establish that an instruction is safe to execute. [Read the limitations](docs/SECURITY.md).
 
-The [v1.0 roadmap](PLAN.md) targets macOS on Apple Silicon and retains the local browser demo. The downloads below are v0.10.0. When building from source, read the [provider selection changes](docs/USAGE.md#optional-providers).
+The [v1.0 roadmap](PLAN.md) targets macOS on Apple Silicon and retains the local browser demo. The downloads below are v0.10.0. When building from source, read the [provider selection changes](docs/USAGE.md#optional-providers) and [report migration guide](docs/MIGRATION.md#read-v1-reports-from-automation).
 
 ## Quick start
 

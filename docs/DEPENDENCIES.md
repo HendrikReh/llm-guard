@@ -2,7 +2,7 @@
 
 The native target is Apple Silicon macOS. Use a current stable compiler and keep the existing browser demo portable. The workspace floor is Rust 1.95.0. Inspector needs 1.98.0 because gpui-pre-macos 0.3.14 uses Option::map_or_default, which failed on 1.95.0. The Rig crates set the highest declared requirement in both resolved graphs. Keep each floor fixed across patch releases. Record any increase with migration guidance and test it before changing the manifest.
 
-Run from the checkout root with Xcode tools, rustup, just, cargo-audit and cargo-deny available.
+Run from the checkout root with Xcode tools, rustup, just, cargo-audit and cargo-deny available. Full local verification also uses Python 3.13, uv, Node.js 22 and the reviewed v0.10.0 tag for [compatibility checks](TESTING_GUIDE.md#check-downstream-compatibility).
 
 ```sh
 rustup toolchain install 1.95.0 1.98.0 --profile minimal

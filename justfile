@@ -50,7 +50,7 @@ fmt-check-local:
     cargo fmt --manifest-path inspector/Cargo.toml -- --check
 
 # Run the full local verification sequence.
-verify-local: fmt-check-local evaluation-local scoring-local check-local clippy-local test-local contracts-local
+verify-local: fmt-check-local evaluation-local scoring-local check-local clippy-local test-local contracts-local migration-local
 
 # Compare the CLI with versioned JSON fixtures, using a local review mock only.
 contracts-local:
@@ -103,9 +103,18 @@ refresh-cli-reference:
     CARGO_TARGET_DIR="{{root_target}}" cargo build --locked -p llm-guard-cli
     python3 -B scripts/check_examples.py --refresh
 
-# Execute checked Markdown against the pinned tag and working tree.
-examples-local:
+[private]
+compatibility-binaries:
     CARGO_TARGET_DIR="{{root_target}}" cargo build --locked -p llm-guard-cli
     bash scripts/build_docs_release.sh
+
+# Exercise old and current report readers and roll back a synthetic pack upgrade.
+migration-local: compatibility-binaries
+    CARGO_TARGET_DIR="{{root_target}}" cargo build --locked -p llm-guard-core --example convert_pack
+    node scripts/test-consumers.mjs
+    node scripts/test-migration.mjs
+
+# Execute checked Markdown against the pinned tag and working tree.
+examples-local: compatibility-binaries
     python3 -B scripts/check_examples.py
     python3 -B scripts/test_docs.py

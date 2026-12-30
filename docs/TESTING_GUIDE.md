@@ -68,6 +68,12 @@ cargo clippy --locked --all-targets --all-features --workspace -- -D warnings
 cargo test --locked --workspace --all-features -- --include-ignored
 ```
 
+### Check downstream compatibility
+
+Run `just migration-local` with Node.js 22, stable Rust, the reviewed v0.10.0 tag and both sets of locked dependencies. This stage also runs in `just verify-local` and macOS CI. The [consumer tests](../scripts/test-consumers.mjs) feed the released and current browser code synthetic reports with a stub scanner and a minimal DOM. The [sample reader](../examples/read-report.mjs) checks single-scan exits and tail framing. Test additive changes separately from the strict producer schema. The old browser accepting an unsupported major is a documented migration hazard.
+
+The [replay test](../scripts/test-migration.mjs) runs both binaries and the Rust converter in an isolated home, checks the frozen scores, compares legacy fields and exercises rollback after a pin mismatch. See the [migration procedure](MIGRATION.md#upgrade-and-roll-back-a-local-scanner). Run the browser checks separately against compiled WebAssembly.
+
 ### Check release and source examples
 
 Run `just examples-local` from the checkout with Python 3.13 or newer and the v0.10.0 tag available. The [tag builder](../scripts/build_docs_release.sh) verifies v0.10.0 against its reviewed commit before extracting a temporary source tree. Make both sets of locked dependencies available before running offline. The source and release binaries use different targets even while their displayed versions match.

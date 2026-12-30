@@ -68,11 +68,16 @@ jobs:
           cargo build --locked -p llm-guard-core --example compare_scoring
           python3 -B scripts/compare_scoring.py --check
           python3 -m pip install zensical==0.1.4 jsonschema==4.26.0
-      - name: Build and verify Pages, the documentation portal and Rust API
+      - name: Verify scan contracts, downstream readers and rollback
         run: |
           cargo build --locked -p llm-guard-cli
           python3 -B scripts/check_report_contract.py
           bash scripts/build_docs_release.sh
+          cargo build --locked -p llm-guard-core --example convert_pack
+          node scripts/test-consumers.mjs
+          node scripts/test-migration.mjs
+      - name: Build and verify Pages, the documentation portal and Rust API
+        run: |
           python3 -B scripts/check_examples.py
           python3 -B scripts/test_docs.py
           bash scripts/build-pages.sh
