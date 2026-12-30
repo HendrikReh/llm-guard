@@ -22,6 +22,7 @@
       <a href="#homebrew">Homebrew</a>
       <a href="#desktop">Desktop</a>
       <a href="#install">CLI</a>
+      <a class="docs-link" href="./docs/">Docs</a>
       <a class="github" href="https://github.com/HendrikReh/llm-guard">GitHub <span aria-hidden="true">↗</span></a>
       <button type="button" id="theme" hidden aria-label="Switch theme">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -148,7 +149,7 @@
         <p class="eyebrow">Risk scoring</p>
         <h2>Read the score</h2>
         <p>The highest-weight match in each rule family counts in full. Additional matches in that family count half. The scanner multiplies the total by the prompt length divided by 800, with that factor limited to 0.5–1.5.</p>
-        <a href="https://github.com/HendrikReh/llm-guard/blob/main/docs/RULE_AUTHORING.md">Write your own rules ↗</a>
+        <a href="./docs/RULE_AUTHORING/">Write your own rules ↗</a>
       </div>
       <table>
         <caption class="sr">Default risk bands and CLI exit codes</caption>
@@ -167,7 +168,7 @@
         <h2>Install with Homebrew</h2>
         <p>Copy the commands for the package you want. The first line adds this repository as a Homebrew tap.</p>
         <p>The <a href="https://github.com/HendrikReh/llm-guard/blob/main/Formula/llm-guard-cli.rb">CLI formula</a> builds from source on macOS and Linux. The <a href="https://github.com/HendrikReh/llm-guard/blob/main/Casks/llm-guard-inspector.rb">Inspector cask</a> installs the signed, notarized Mac app on Apple Silicon.</p>
-        <a href="https://github.com/HendrikReh/llm-guard/blob/main/docs/INSPECTOR.md#install-with-homebrew">Switch from the Inspector ZIP ↗</a>
+        <a href="./docs/INSPECTOR/#install-with-homebrew">Switch from the Inspector ZIP ↗</a>
       </div>
       <div class="terminal">
         <div class="report-head">
@@ -192,11 +193,11 @@ brew install --cask hendrikreh/llm-guard/llm-guard-inspector</code></pre>
         <p>Select a finding to highlight the matching text. Compare revisions to see what changed the score. Install the native GPUI app with <a href="#homebrew">Homebrew</a> or the ZIP and scan locally, even offline.</p>
         <div class="actions">
           <a class="primary" href="https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/LLM-Guard-Inspector-v0.10.0-macos-arm64.zip">Download Inspector <span aria-hidden="true">↓</span></a>
-          <a href="https://github.com/HendrikReh/llm-guard/blob/main/docs/INSPECTOR.md">Setup guide ↗</a>
+          <a href="./docs/INSPECTOR/">Setup guide ↗</a>
         </div>
         <p class="note">Signed · Notarized by Apple · <a href="https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/SHA256SUMS">SHA256SUMS</a></p>
       </div>
-      <a class="preview" href="https://github.com/HendrikReh/llm-guard/blob/main/docs/INSPECTOR.md">
+      <a class="preview" href="./docs/INSPECTOR/">
         <img class="night" loading="lazy" src="./inspector-dark.png" width="1000" height="670" alt="Desktop guide for LLM-Guard Inspector, showing a high-risk example with three highlighted matches">
         <img class="day" loading="lazy" src="./inspector-light.png" width="1000" height="670" alt="Desktop guide for LLM-Guard Inspector, showing a high-risk example with three highlighted matches">
       </a>
@@ -207,7 +208,7 @@ brew install --cask hendrikreh/llm-guard/llm-guard-inspector</code></pre>
         <p class="eyebrow">Optional model review</p>
         <h2>Choose what you share</h2>
         <p>In Inspector, <strong>Send masked excerpt</strong> opens a local preview. Edit the text or turn off <strong>Include scan details</strong>. Check the destination and <strong>Request JSON</strong> before choosing <strong>Confirm &amp; send</strong>.</p>
-        <p>Set the excerpt length and finding limit for <a href="https://github.com/HendrikReh/llm-guard/blob/main/docs/INSPECTOR.md#configure-the-same-profiles-in-yaml">each provider</a> in the app or YAML. With <strong>Max findings</strong> set to two, only the two highest-weight matches go into this request. All three stay in the local report.</p>
+        <p>Set the excerpt length and finding limit for <a href="./docs/INSPECTOR/#configure-the-same-profiles-in-yaml">each provider</a> in the app or YAML. With <strong>Max findings</strong> set to two, only the two highest-weight matches go into this request. All three stay in the local report.</p>
         <details>
           <summary>View the Ollama profile in YAML</summary>
           <pre tabindex="0" aria-label="Example llm_providers.yaml"><code>default_provider: private-desk
@@ -223,7 +224,7 @@ providers:
           <a href="https://github.com/HendrikReh/llm-guard/blob/main/llm_providers.example.yaml">More example profiles ↗</a>
         </details>
       </div>
-      <a class="preview" href="https://github.com/HendrikReh/llm-guard/blob/main/docs/INSPECTOR.md#review-a-request-before-sending">
+      <a class="preview" href="./docs/INSPECTOR/#review-a-request-before-sending">
         <img class="night" loading="lazy" src="./inspector-findings-dark.png" width="1000" height="670" alt="Request preview guide. Inspector shows two of three findings for an Ollama request. The score remains 60 out of 100.">
         <img class="day" loading="lazy" src="./inspector-findings-light.png" width="1000" height="670" alt="Request preview guide. Inspector shows two of three findings for an Ollama request. The score remains 60 out of 100.">
       </a>
@@ -236,7 +237,7 @@ providers:
         <p>Scan a file or pipe in text. The CLI includes the default rules and supports JSON output. Use <a href="#homebrew">Homebrew</a>, download the Apple Silicon binary or build from source with Git and stable Rust.</p>
         <div class="actions">
           <a class="primary" href="https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/llm-guard-cli-v0.10.0-macos-arm64.zip">Download CLI <span aria-hidden="true">↓</span></a>
-          <a href="https://github.com/HendrikReh/llm-guard/blob/main/docs/USAGE.md">CLI guide ↗</a>
+          <a href="./docs/USAGE/">CLI guide ↗</a>
         </div>
         <p class="note">Signed · Notarized by Apple · <a href="https://github.com/HendrikReh/llm-guard/releases/download/v0.10.0/SHA256SUMS">SHA256SUMS</a></p>
       </div>
@@ -256,8 +257,10 @@ llm-guard-cli scan --file examples/prompt_safe.txt</code></pre>
     <div class="wrap">
       <a class="brand" href="#top"><img src="./llm-guard.svg" alt="" width="26" height="26">LLM-Guard</a>
       <a href="https://github.com/HendrikReh">Hendrik Reh</a>
+      <a href="./docs/">Documentation</a>
+      <a href="./api/">Rust API</a>
       <a href="https://github.com/HendrikReh/llm-guard/releases/tag/v0.10.0">Release notes</a>
-      <a href="https://github.com/HendrikReh/llm-guard/blob/main/docs/SECURITY.md">Limitations</a>
+      <a href="./docs/SECURITY/">Limitations</a>
       <a href="https://github.com/HendrikReh/llm-guard/blob/main/LICENSE">MIT License</a>
     </div>
   </footer>

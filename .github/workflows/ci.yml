@@ -32,7 +32,7 @@ jobs:
       - run: cargo build --locked
 
   ci:
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
         with:
@@ -55,7 +55,16 @@ jobs:
         with:
           path: target/tools
           key: wasm-bindgen-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
-      - name: Build and verify the Pages demo against the CLI
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Check evaluation fixtures and install the portal builder
+        run: |
+          python3 -B scripts/check_evaluation.py
+          python3 -B scripts/test_evaluation.py
+          python3 -B scripts/test_metrics.py
+          python3 -m pip install zensical==0.1.4
+      - name: Build and verify Pages, the documentation portal and Rust API
         run: |
           cargo build --locked -p llm-guard-cli
           bash scripts/build-pages.sh

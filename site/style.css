@@ -323,7 +323,7 @@ footer .brand { font-size: 1rem }
 @media (max-width: 490px) {
   nav { gap: 12px }
   nav .brand { font-size: 1.04rem; white-space: nowrap }
-  nav a[href="#install"], .github span { display: none }
+  nav a[href="#install"], nav .github { display: none }
   #homebrew pre { padding: 13px; font-size: .75rem }
 }
 @media (max-width: 380px) {

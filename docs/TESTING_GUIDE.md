@@ -70,15 +70,20 @@ cargo test --locked --workspace --all-features -- --include-ignored
 
 ### Build and test GitHub Pages
 
-Use stable Rust from rustup, Bash, Node.js 22.12 or later and Python 3. The build script installs the matching `wasm-bindgen-cli` version under the Cargo target directory on the first run. It writes the site to `dist/`. Only that directory is uploaded by [CI](../.github/workflows/ci.yml).
+Use stable Rust from rustup, Bash, Node.js 22.12 or later, Python 3.13 and Zensical 0.1.4. Use a virtual environment if Zensical is not installed. The build script installs the matching `wasm-bindgen-cli` version under the Cargo target directory on the first run. It writes the site to `dist/`. Only that directory is uploaded by [CI](../.github/workflows/ci.yml).
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo build --locked -p llm-guard-cli
-bash scripts/build-pages.sh
-node scripts/test-pages.mjs
+python3 -m venv target/docs-venv
+source target/docs-venv/bin/activate
+python3 -m pip install zensical==0.1.4
+just pages-local
 python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
+
+The root keeps the scanner and its existing anchors. Open the [guide portal](http://127.0.0.1:8000/docs/) or [Rust API](http://127.0.0.1:8000/api/) from the demo. The build stages Markdown and reviewed examples in a temporary directory, invokes Zensical with strict checks and adds the three native library references from rustdoc. The generated `dist/docs` and `dist/api` trees are replaced on each build. Do not edit them directly. The project’s `site/` directory contains the original demo sources.
+
+Run `python3 -B scripts/check_portal.py` to recheck local links, fragments, asset paths and the search index in an existing build. With Playwright and Chromium available as described below, run `node scripts/test-portal.cjs` to exercise the project URL prefix, responsive navigation, Keychain search results, screenshots and Rust methods. The test intercepts browser requests and rejects off-site fetches. No deployment occurs during these commands.
 
 Open [the local demo](http://127.0.0.1:8000/) and check the sample buttons, match selection, JSON view and a custom prompt. Switch themes and confirm both Inspector screenshots change. Expand the YAML example at desktop and phone widths.
 

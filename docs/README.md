@@ -2,6 +2,8 @@
 
 [Try the browser scanner](https://hendrikreh.github.io/llm-guard/#scanner) · [Install with Homebrew](../README.md#install-with-homebrew) · [Download for macOS](../README.md#download-for-macos-on-apple-silicon) · [Release notes](../RELEASE_NOTES.md)
 
+The guides cover macOS on Apple Silicon and the local browser demo. The downloads are v0.10.0. Features marked as source builds require a local checkout. See the [migration guide](MIGRATION.md) before updating provider settings or rules.
+
 ## Using LLM-Guard
 
 - [Inspector for macOS](INSPECTOR.md) covers installation, highlighted findings and comparing revisions.

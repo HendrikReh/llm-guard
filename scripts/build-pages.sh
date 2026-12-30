@@ -14,3 +14,9 @@ mkdir -p dist
 "$tools/bin/wasm-bindgen" --target web --no-typescript --out-dir dist --out-name scanner \
     "$target_dir/wasm32-unknown-unknown/web/llm_guard_web.wasm"
 cp site/index.html site/style.css site/app.js site/theme.js site/llm-guard.svg site/inspector-*.png dist/
+
+# Generate references beside the demo. Isolate Zensical from the repository's site/ sources.
+CARGO_TARGET_DIR="$PWD/target/api" RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps \
+    -p llm-guard-core -p llm-guard-providers -p llm-guard-credentials
+python3 -B scripts/build_docs.py
+python3 -B scripts/check_portal.py

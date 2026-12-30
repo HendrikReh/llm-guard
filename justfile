@@ -70,3 +70,15 @@ msrv-local:
 # Refresh RustSec once and check both graphs against the same snapshot.
 policy-local:
     bash scripts/check-dependencies.sh
+
+# Stage and check the Pages root, guide portal and Rust API locally.
+pages-local:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # The wasm target belongs to rustup even when Homebrew Rust comes first.
+    cargo_bin="$(rustup which cargo)"
+    export PATH="${cargo_bin%/*}:$PATH"
+    export CARGO_TARGET_DIR="{{root_target}}"
+    cargo build --locked -p llm-guard-cli
+    bash scripts/build-pages.sh
+    node scripts/test-pages.mjs

@@ -167,7 +167,7 @@ cargo lint
 cargo test --locked --workspace --all-features
 ```
 
-See the [testing guide](docs/TESTING_GUIDE.md) for local HTTP mocks and instructions for building the browser demo. Changes to the scanner should include a regression test and an example of how the result changes.
+Run `just pages-local` to stage the scanner, searchable guides and Rust API in `dist/`. The [testing guide](docs/TESTING_GUIDE.md) covers prerequisites, local HTTP mocks and browser verification. Changes to the scanner should include a regression test and an example of how the result changes.
 
 - [Architecture](docs/ARCHITECTURE.md) and [design decisions](docs/ADR/)
 - [Rule authoring](docs/RULE_AUTHORING.md) and [release notes](RELEASE_NOTES.md)

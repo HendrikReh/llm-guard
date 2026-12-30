@@ -1,0 +1,59 @@
+[project]
+site_name = "LLM-Guard"
+site_description = "Local prompt scanning on Apple Silicon. CLI, Inspector, rule packs, evaluation and Rust API guides."
+site_url = "https://hendrikreh.github.io/llm-guard/docs/"
+nav = [
+  { "Overview" = "index.md" },
+  { "Use LLM-Guard" = [
+    { "Install and scan" = "start.md" },
+    { "Command line" = "USAGE.md" },
+    { "Inspector" = "INSPECTOR.md" },
+    { "Write rules" = "RULE_AUTHORING.md" },
+    { "Security and privacy" = "SECURITY.md" },
+    { "Migration" = "MIGRATION.md" }
+  ] },
+  { "Development" = [
+    { "Architecture" = "ARCHITECTURE.md" },
+    { "Threat model" = "THREAT_MODEL.md" },
+    { "Evaluation" = "EVALUATION.md" },
+    { "Performance" = "PERFORMANCE.md" },
+    { "Testing" = "TESTING_GUIDE.md" },
+    { "Dependencies" = "DEPENDENCIES.md" },
+    { "Release checklist" = "RELEASE_CHECKLIST.md" }
+  ] },
+  { "Design decisions" = [
+    "ADR/index.md", "ADR/0005-engine.md", "ADR/0006-evidence.md", "ADR/0007-provider-boundaries.md",
+    "ADR/0001-heuristic-risk-scoring.md", "ADR/0002-workspace-architecture.md",
+    "ADR/0003-optional-llm-integration.md", "ADR/0004-aho-corasick-regex-detection.md", "ADR/0000-adr-template.md"
+  ] },
+  { "Project" = [
+    { "Requirements" = "PRD.md" }, { "Roadmap" = "PLAN.md" },
+    { "Decision register" = "DECISIONS.md" }, { "Release notes" = "RELEASE_NOTES.md" },
+    { "History" = "archive/index.md" }, "HACKATHON.md"
+  ] },
+  { "Rust API" = "../api/" },
+  { "Browser scanner" = "../#scanner" },
+  { "GitHub" = "https://github.com/HendrikReh/llm-guard" }
+]
+
+[project.theme]
+logo = "llm-guard.svg"
+favicon = "llm-guard.svg"
+font = false
+features = ["content.code.copy", "navigation.footer", "navigation.indexes", "navigation.top", "search.highlight"]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "teal"
+accent = "teal"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "teal"
+accent = "teal"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to light mode"

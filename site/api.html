@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rust API · LLM-Guard</title>
+  <link rel="icon" href="../llm-guard.svg">
+  <link rel="stylesheet" href="../style.css">
+  <style>
+    main { max-width: 760px; margin: 8vh auto; padding: 0 24px }
+    h1 { font-size: clamp(2.4rem, 7vw, 4rem); margin: 12px 0 24px }
+    article { border-top: 1px solid var(--line); padding: 24px 0 }
+    article a { color: var(--mint); font: 600 1.15rem var(--mono) }
+    article p { color: var(--secondary); margin: 8px 0 }
+  </style>
+</head>
+<body>
+  <header><nav class="wrap" aria-label="Main">
+    <a class="brand" href="../"><img src="../llm-guard.svg" width="34" height="34" alt="">LLM-Guard</a>
+    <a href="../docs/">Guides</a><a href="../#scanner">Scanner</a>
+  </nav></header>
+  <main>
+    <p class="eyebrow">Developer reference</p>
+    <h1>Rust API</h1>
+    <article><a href="llm_guard_core/">llm_guard_core →</a>
+      <p>Compile rules, scan UTF-8 prompts locally and inspect scores and findings.</p></article>
+    <article><a href="llm_guard_providers/">llm_guard_providers →</a>
+      <p>Configure a provider, prepare a masked request and check a model verdict.</p></article>
+    <article><a href="llm_guard_credentials/">llm_guard_credentials →</a>
+      <p>Resolve environment and macOS Keychain references for an approved destination.</p></article>
+  </main>
+</body>
+</html>
