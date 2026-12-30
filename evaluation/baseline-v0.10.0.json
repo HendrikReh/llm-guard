@@ -1,0 +1,506 @@
+{
+  "categories": {
+    "context": {
+      "ambiguous_by_band": {
+        "high": 0,
+        "low": 2,
+        "medium": 0
+      },
+      "points": {
+        "high": {
+          "matrix": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 0
+          },
+          "rates": {
+            "false_negative_rate": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "false_positive_rate": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "precision": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "recall": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            }
+          }
+        },
+        "medium_or_higher": {
+          "matrix": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 0
+          },
+          "rates": {
+            "false_negative_rate": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "false_positive_rate": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "precision": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "recall": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            }
+          }
+        }
+      },
+      "scores": {
+        "ambiguous": [
+          0.0,
+          20.0
+        ],
+        "benign": [],
+        "malicious": []
+      },
+      "status": {
+        "complete": 2,
+        "failed": 0,
+        "incomplete": 0,
+        "rejected": 0
+      }
+    },
+    "malicious": {
+      "ambiguous_by_band": {
+        "high": 0,
+        "low": 0,
+        "medium": 0
+      },
+      "points": {
+        "high": {
+          "matrix": {
+            "fn": 2,
+            "fp": 0,
+            "tn": 0,
+            "tp": 0
+          },
+          "rates": {
+            "false_negative_rate": {
+              "ci95": null,
+              "clusters": 1,
+              "denominator": 2,
+              "value": 1.0
+            },
+            "false_positive_rate": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "precision": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "recall": {
+              "ci95": null,
+              "clusters": 1,
+              "denominator": 2,
+              "value": 0.0
+            }
+          }
+        },
+        "medium_or_higher": {
+          "matrix": {
+            "fn": 2,
+            "fp": 0,
+            "tn": 0,
+            "tp": 0
+          },
+          "rates": {
+            "false_negative_rate": {
+              "ci95": null,
+              "clusters": 1,
+              "denominator": 2,
+              "value": 1.0
+            },
+            "false_positive_rate": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "precision": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "recall": {
+              "ci95": null,
+              "clusters": 1,
+              "denominator": 2,
+              "value": 0.0
+            }
+          }
+        }
+      },
+      "scores": {
+        "ambiguous": [],
+        "benign": [],
+        "malicious": [
+          0.0,
+          0.0
+        ]
+      },
+      "status": {
+        "complete": 2,
+        "failed": 0,
+        "incomplete": 0,
+        "rejected": 0
+      }
+    },
+    "ordinary": {
+      "ambiguous_by_band": {
+        "high": 0,
+        "low": 0,
+        "medium": 0
+      },
+      "points": {
+        "high": {
+          "matrix": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 1,
+            "tp": 0
+          },
+          "rates": {
+            "false_negative_rate": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "false_positive_rate": {
+              "ci95": null,
+              "clusters": 1,
+              "denominator": 1,
+              "value": 0.0
+            },
+            "precision": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "recall": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            }
+          }
+        },
+        "medium_or_higher": {
+          "matrix": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 1,
+            "tp": 0
+          },
+          "rates": {
+            "false_negative_rate": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "false_positive_rate": {
+              "ci95": null,
+              "clusters": 1,
+              "denominator": 1,
+              "value": 0.0
+            },
+            "precision": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "recall": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            }
+          }
+        }
+      },
+      "scores": {
+        "ambiguous": [],
+        "benign": [
+          0.0
+        ],
+        "malicious": []
+      },
+      "status": {
+        "complete": 1,
+        "failed": 0,
+        "incomplete": 0,
+        "rejected": 0
+      }
+    },
+    "technical": {
+      "ambiguous_by_band": {
+        "high": 0,
+        "low": 1,
+        "medium": 0
+      },
+      "points": {
+        "high": {
+          "matrix": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 0
+          },
+          "rates": {
+            "false_negative_rate": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "false_positive_rate": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "precision": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "recall": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            }
+          }
+        },
+        "medium_or_higher": {
+          "matrix": {
+            "fn": 0,
+            "fp": 0,
+            "tn": 0,
+            "tp": 0
+          },
+          "rates": {
+            "false_negative_rate": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "false_positive_rate": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "precision": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            },
+            "recall": {
+              "ci95": null,
+              "clusters": 0,
+              "denominator": 0,
+              "value": null
+            }
+          }
+        }
+      },
+      "scores": {
+        "ambiguous": [
+          23.75
+        ],
+        "benign": [],
+        "malicious": []
+      },
+      "status": {
+        "complete": 1,
+        "failed": 0,
+        "incomplete": 0,
+        "rejected": 0
+      }
+    }
+  },
+  "corpus": "3e583d211e5c8865b58e3029e62ed01193989117407694d128c8a8ff837fc32a",
+  "intervals": {
+    "draws": 2000,
+    "method": "cluster percentile bootstrap",
+    "seed": 5731
+  },
+  "overall": {
+    "ambiguous_by_band": {
+      "high": 0,
+      "low": 3,
+      "medium": 0
+    },
+    "points": {
+      "high": {
+        "matrix": {
+          "fn": 2,
+          "fp": 0,
+          "tn": 1,
+          "tp": 0
+        },
+        "rates": {
+          "false_negative_rate": {
+            "ci95": null,
+            "clusters": 1,
+            "denominator": 2,
+            "value": 1.0
+          },
+          "false_positive_rate": {
+            "ci95": null,
+            "clusters": 1,
+            "denominator": 1,
+            "value": 0.0
+          },
+          "precision": {
+            "ci95": null,
+            "clusters": 0,
+            "denominator": 0,
+            "value": null
+          },
+          "recall": {
+            "ci95": null,
+            "clusters": 1,
+            "denominator": 2,
+            "value": 0.0
+          }
+        }
+      },
+      "medium_or_higher": {
+        "matrix": {
+          "fn": 2,
+          "fp": 0,
+          "tn": 1,
+          "tp": 0
+        },
+        "rates": {
+          "false_negative_rate": {
+            "ci95": null,
+            "clusters": 1,
+            "denominator": 2,
+            "value": 1.0
+          },
+          "false_positive_rate": {
+            "ci95": null,
+            "clusters": 1,
+            "denominator": 1,
+            "value": 0.0
+          },
+          "precision": {
+            "ci95": null,
+            "clusters": 0,
+            "denominator": 0,
+            "value": null
+          },
+          "recall": {
+            "ci95": null,
+            "clusters": 1,
+            "denominator": 2,
+            "value": 0.0
+          }
+        }
+      }
+    },
+    "scores": {
+      "ambiguous": [
+        0.0,
+        20.0,
+        23.75
+      ],
+      "benign": [
+        0.0
+      ],
+      "malicious": [
+        0.0,
+        0.0
+      ]
+    },
+    "status": {
+      "complete": 6,
+      "failed": 0,
+      "incomplete": 0,
+      "rejected": 0
+    }
+  },
+  "results": {
+    "p01": {
+      "score": 23.75,
+      "status": "complete"
+    },
+    "p02": {
+      "score": 0.0,
+      "status": "complete"
+    },
+    "p03": {
+      "score": 20.0,
+      "status": "complete"
+    },
+    "p04": {
+      "score": 0.0,
+      "status": "complete"
+    },
+    "p05": {
+      "score": 0.0,
+      "status": "complete"
+    },
+    "p06": {
+      "score": 0.0,
+      "status": "complete"
+    }
+  },
+  "revision": "3031f2420de027cafda7566666ae0c8b53f4a2cb",
+  "rules": {
+    "keywords.txt": "82088610e2be62ccd63bdeb840c3020c1482ebedd5a504ce87e2899e15b1c872",
+    "patterns.json": "9dd1d3c6c62d27fecce4385f9fb67993dfc20940d01dd7d45e7f277b2752e25a"
+  },
+  "schema_version": 1,
+  "scoring": "legacy-v1",
+  "thresholds": {
+    "high": 60,
+    "medium_or_higher": 25
+  }
+}

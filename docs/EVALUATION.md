@@ -50,3 +50,24 @@ The check rejects repeated IDs, normalized duplicate text, missing reviews, unre
 5. Publish the paired comparison, error analysis, disputed labels, known limitations and reviewer decision. Retain the prior version if evidence is insufficient. Verify exact duplicate suppression, declared case semantics, padding invariance, offsets, monotonicity and deterministic replay in separate property tests.
 
 For additional detectors require an independently demonstrated improvement, acceptable false positives, explainable source spans, a maintenance owner and passing [resource budgets](PERFORMANCE.md). Review these criteria before enabling any new default.
+
+## Offline pilot replay
+
+The [v0.10.0 record](../evaluation/baseline-v0.10.0.json) comes from tag commit `3031f2420de027cafda7566666ae0c8b53f4a2cb`. Replay from the workspace root with Python 3.9+ and cached Cargo dependencies. Use a fresh directory under this checkout for the release source. The candidate run uses the current checkout’s legacy scoring and explicit rule files.
+
+```sh
+mkdir -p target
+release=$(mktemp -d "$PWD/target/release.XXXXXX")
+git archive v0.10.0 | tar -xf - -C "$release"
+CARGO_TARGET_DIR="$PWD/target/baseline" cargo build --offline --locked --manifest-path "$release/Cargo.toml" -p llm-guard-cli
+python3 -B scripts/evaluate.py --cli target/baseline/debug/llm-guard-cli --revision "$(git rev-parse 'v0.10.0^{commit}')" > target/replay.json
+cmp evaluation/baseline-v0.10.0.json target/replay.json
+CARGO_TARGET_DIR="$PWD/target" cargo build --offline --locked -p llm-guard-cli
+python3 -B scripts/evaluate.py --cli target/debug/llm-guard-cli --revision "$(git rev-parse HEAD)" --compare evaluation/baseline-v0.10.0.json > target/candidate.json
+```
+
+The [runner](../scripts/evaluate.py) verifies the pilot lock and runs both public partitions together with a temporary home, no credentials and no provider flag. It snapshots the same legacy rules for every case and records their hashes. Specify the actual binary revision. Comparisons reject incompatible versions, corpus, thresholds, case sets or rule hashes. Each changed case identifies regressions or improvements at either threshold and changes in completion. Only scores, case IDs and statuses persist from scan output. Invalid score, band or exit combinations and timeouts count as failures. Any non-complete result produces a nonzero runner exit after writing the report.
+
+The [metrics](../scripts/evaluation_metrics.py) report exact score distributions by label. Use null for undefined rates. The 95% percentile bootstrap uses 2,000 draws with replacement of entire duplicate clusters, seed 5731, skipping draws with a zero denominator for the statistic. Intervals require at least two contributing clusters. Small samples and uniform outcomes can give misleadingly narrow intervals. These descriptive pilot results cannot support promotion.
+
+On the tagged scanner and candidate `c240801`, all six cases completed with identical low scores. At both thresholds there were two false negatives (p02 and p05, one cluster), one true negative, no positives and three separately reported ambiguous cases. Precision is undefined. The two unauthorized disclosure requests each scored zero. Keep them as a recorded gap for independent evaluation. Do not tune against this public rehearsal.

@@ -56,6 +56,7 @@ verify-local: fmt-check-local evaluation-local check-local clippy-local test-loc
 evaluation-local:
     python3 -B scripts/check_evaluation.py
     python3 -B scripts/test_evaluation.py
+    python3 -B scripts/test_metrics.py
 
 # Run Cargo benchmark targets in the workspace.
 bench-local:
