@@ -18,4 +18,9 @@
 - [RELEASE_CHECKLIST.md](./RELEASE_CHECKLIST.md) — tasks to complete before publishing a release.
 - [`ADR/`](./ADR/) — design decisions captured as lightweight ADRs.
 
-See [hackathon notes](HACKATHON.md) for the original development workflow.
+## Planning for v1.0
+
+- [Requirements](../PRD.md), [roadmap and Beads epic IDs](../PLAN.md) and [all 68 decisions](DECISIONS.md)
+- [Target architecture](ARCHITECTURE.md#target-architecture-for-v1), [threat model](THREAT_MODEL.md) and [migration](MIGRATION.md)
+- [Reference performance](PERFORMANCE.md) and [detection evaluation](EVALUATION.md)
+- [Historical documents](archive/README.md) and [hackathon notes](HACKATHON.md)

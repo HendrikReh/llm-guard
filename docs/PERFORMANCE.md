@@ -1,0 +1,32 @@
+# Performance qualification
+
+Use the local Apple Silicon machine for release comparisons. Hosted CI can check functionality. Results from other machines are informational.
+
+## Reference environment
+
+Verified during planning on 2026-12-30. Apple M4 Pro, 10 performance and 4 efficiency cores, 64 GiB unified memory, macOS 27.3 (26C62), aarch64-apple-darwin, Homebrew rustc and Cargo 1.100.1, LLVM 23.1.8. The checkout and target reside on the external OWC Envoy Ultra volume. Include the drive and connection in file benchmarks. Record any environment changes before comparing runs.
+
+## Observations at 5b27698
+
+These are exploratory measurements of the v0.10.0 release CLI. Timing includes spawning the process, feeding stdin, scanning, draining pretty JSON and waiting for exit. One warm-up was discarded per workload. Peak RSS is the final measured child process value from macOS wait4, in decimal MB. The measurements do not establish an engine-only latency or a qualified release baseline.
+
+| ASCII input | Timed runs | Median ms | p95 ms | Peak RSS MB | JSON bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10,000 ordinary | 30 | 10.00 | 17.61 | 9.72 | 272 |
+| 10,000 dense | 30 | 7.69 | 8.54 | 10.49 | 340,959 |
+| 1,000,000 ordinary | 3 | 13.56 | — | 10.83 | 274 |
+| 1,000,000 dense | 3 | 79.66 | — | 90.14 | 34,597,227 |
+
+Generate ordinary text by repeating `ordinary` plus one ASCII space, dense text by repeating `api key` plus one ASCII space. Truncate to the stated size. The dense 1 MB case has 125,000 matches and exceeds the 50 MB limit. Retaining a subset of findings must leave the complete score intact. See [ADR 0006](ADR/0006-evidence.md).
+
+## Repeatable protocol
+
+1. Record revision, dependency locks, engine and pack versions, policy, output mode, OS, compiler, flags, power settings, temperature conditions and storage. Use a quiet machine with no competing builds. Keep provider review off. Build with `cargo build --locked --release -p llm-guard-cli` in the scoped target.
+2. Generate fixtures before timing. Include the two exact workloads above, sparse and moderate matches, UTF-8 including multi-byte scalars, and 1 KB, 10 KB, 100 KB and 1 MB lengths. Record both byte and scalar counts. Use separate 10,000-scalar Unicode fixtures for latency. Verify at-limit acceptance and over-limit rejection separately.
+3. Run fresh processes for CLI startup and scans. Measure startup with empty stdin through first complete report. Time stdin and file workloads separately with a monotonic clock. Drain stdout, verify JSON, exit and totals, and measure each child's peak RSS. Record cold launch, then a warm-up and at least 30 timed trials per qualification case. Retain raw samples, median, nearest-rank p95, maximum RSS and output bytes. Repeat anomalous runs with an explanation.
+4. Benchmark rule compilation for 10, 100 and 1,000 rules, repeated warm scans, scoring, allocation counts and rendering separately with Criterion. Include human, JSON and JSON Lines. Measure WASM module size, first and repeated scans, plus Inspector responsiveness on the same fixtures within their limits.
+5. Compare the same inputs and settings with the prior baseline. Report any changed rule or scoring behavior with the timing. Store measurements with release evidence. Rebaseline intentionally after toolchain or hardware changes.
+
+## Gates and investigation targets
+
+Require p95 CLI startup below 50 ms, p95 10,000-character CLI scans below 100 ms and maximum RSS below 50,000,000 bytes for the default pack and CLI settings across the 1 MB qualification scenarios. Check both human and JSON reporting. Timing goals for investigation are startup and 10K below 20 ms, warm core 10K below 1 ms, 1 MB CLI below 100 ms, repeated WASM below 10 ms and peak RSS below 30 MB. Assess UI stalls separately. These tighter goals remain provisional.

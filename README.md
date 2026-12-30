@@ -20,6 +20,8 @@ The [browser scanner](https://hendrikreh.github.io/llm-guard/#scanner) runs the 
 
 > **Proof of concept.** Rule matching can miss harmful prompts and flag legitimate ones. A low score cannot establish that an instruction is safe to execute. [Read the limitations](docs/SECURITY.md).
 
+The [v1.0 roadmap](PLAN.md) targets macOS on Apple Silicon and retains the local browser demo. The instructions below describe v0.10.0.
+
 ## Quick start
 
 ### Install with Homebrew
@@ -29,7 +31,7 @@ Add the project’s [Homebrew tap](https://docs.brew.sh/Taps) once. Run either i
 ```sh
 brew tap hendrikreh/llm-guard https://github.com/HendrikReh/llm-guard.git
 
-# CLI on macOS or Linux
+# CLI on macOS with Apple Silicon
 brew install hendrikreh/llm-guard/llm-guard-cli
 
 # Inspector on macOS with Apple Silicon
@@ -148,7 +150,7 @@ In Inspector, **Send masked excerpt** opens a [local preview](docs/INSPECTOR.md#
   <img src="site/inspector-findings-light.png" alt="Inspector previews two of three findings for an Ollama request. The local score remains 60 out of 100." width="1000">
 </picture>
 
-The CLI applies the saved settings without a preview. Try the offline `noop` provider without credentials or network access.
+The CLI applies saved settings without a preview. For a local-only scan, omit `--with-llm`. In v0.10.0 a profile named `noop` can select a live provider. Only try the built-in adapter below in a trusted directory after verifying that no profile redefines it. [Check configuration risks](docs/SECURITY.md#configuration-and-trust).
 
 ```sh
 llm-guard-cli scan --file examples/prompt_safe.txt --with-llm --provider noop

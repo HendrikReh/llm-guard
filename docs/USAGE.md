@@ -2,7 +2,7 @@
 
 ## Install with Homebrew
 
-On macOS or Linux, the [formula](../Formula/llm-guard-cli.rb) uses Homebrew’s Rust toolchain to build the CLI from tagged source with the release lockfile.
+On macOS with Apple Silicon, the [formula](../Formula/llm-guard-cli.rb) uses Homebrew’s Rust toolchain to build the CLI from tagged source with the release lockfile.
 
 ```sh
 brew tap hendrikreh/llm-guard https://github.com/HendrikReh/llm-guard.git
@@ -94,7 +94,7 @@ esac
 
 ## Optional providers
 
-Use `noop` to test how your pipeline handles a model verdict without making a network call.
+For a strictly local scan, omit `--with-llm`. The built-in `noop` adapter exercises the verdict path locally. In v0.10.0, profile names take precedence. Check that the selected file and working directory do not redefine `noop` before using these examples.
 
 ```sh
 llm-guard-cli health --provider noop --dry-run
@@ -139,6 +139,6 @@ Set `include_scan_details: false` to omit the score, risk band and findings from
 
 ### Troubleshooting
 
-- If the report says `unknown`, the provider returned an empty or unparseable response. If a live call fails, the CLI warns on stderr and returns the local scan with a null verdict. Invalid provider configuration fails before scanning. Verify your provider, endpoint and model.
+- If the report says `unknown`, the provider returned an empty or unparseable response. If a live call fails, the CLI warns on stderr and returns the local scan with a null verdict. Malformed YAML fails before scanning. A missing or blank file, including an explicit `--providers-config` path, silently selects defaults in v0.10.0. Verify the file, destination and sharing settings before enabling a live verdict. A successful dry run alone cannot verify the intended file was loaded. Verify your provider, endpoint and model.
 - `--debug` may log raw model responses to stderr. Use synthetic inputs for troubleshooting. See [data handling](SECURITY.md).
 - For a local-only scan, omit `--with-llm`. To list the compiled rules, use `llm-guard-cli list-rules`.

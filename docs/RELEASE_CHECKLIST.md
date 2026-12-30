@@ -1,10 +1,10 @@
 # Release Checklist
 
-Use this checklist when preparing a tagged release of LLM-Guard.
+Use this checklist when preparing a tagged release of LLM-Guard. Obtain explicit authorization before any publication, external submission or announcement.
 
 ## Pre-Release Verification
 
-- [ ] Update `PLAN.md` and `RELEASE_NOTES.md` with the upcoming version.
+- [ ] Update `RELEASE_NOTES.md` and verify migration guidance. For v1.0 attach the [release evidence](../PRD.md#release-criteria) to the qualification issue.
 - [ ] Confirm `cargo fmt`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` pass locally.
 - [ ] Ensure integration tests (`tests/scan_llm.rs`, `tests/health.rs`) reflect the current CLI usage.
 - [ ] Verify rule packs (`rules/keywords.txt`, `rules/patterns.json`) parse with `cargo test -p llm-guard-core`.
@@ -28,7 +28,7 @@ In the output directory run `shasum -a 256 -c SHA256SUMS`. Extract the ZIPs, ver
 
 ## Post-Release
 
-- [ ] Tag the release (`git tag vX.Y.Z && git push --tags`).
+- [ ] Tag the release (`git tag vX.Y.Z && git push origin refs/tags/vX.Y.Z`).
 - [ ] Update the [Homebrew formula](../Formula/llm-guard-cli.rb) with the tag archive URL and its SHA-256 digest. The formula builds from the source tarball, which has a different digest from the CLI ZIP.
 - [ ] Update the [Inspector cask](../Casks/llm-guard-inspector.rb) with the release version and the Apple Silicon app ZIP digest from `SHA256SUMS`. Test both packages with the [Homebrew checks](TESTING_GUIDE.md#homebrew-packages).
 - [ ] After verifying the published files, update the version, ZIP links and checksum links in `README.md`, `docs/INSPECTOR.md`, `docs/USAGE.md`, `RELEASE_NOTES.md` and `site/index.html`. Run the [Pages checks](TESTING_GUIDE.md#build-and-test-github-pages) and verify the downloads on the [live site](https://hendrikreh.github.io/llm-guard/#desktop).

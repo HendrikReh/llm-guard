@@ -10,7 +10,7 @@ This guide explains how to extend LLM-Guard’s heuristic rule packs. The binary
 Each non-comment line uses a pipe-delimited format:
 
 ```
-RULE_ID|WEIGHT|Description shown in reports|pattern text
+RULE_ID|WEIGHT|Description shown in list-rules|pattern text
 ```
 
 Example:
@@ -23,7 +23,7 @@ Guidelines:
 
 - **ID** — Uppercase with underscores, grouped by family (`INSTR`, `CODE`, `DATA`, …). Families drive score dampening.
 - **Weight** — Float between `0.0` and `100.0`. Use higher weights for high-risk indicators; related rules should share similar scales.
-- **Description** — Keep concise; it appears verbatim in human reports.
+- **Description** — Keep concise. The CLI shows it in `list-rules`. Scan findings identify the rule by ID.
 - **Pattern** — Literal substring. Case-sensitive by default; include both lowercase/uppercase variants if needed.
 - **Comments** — Lines beginning with `#` are ignored.
 
@@ -81,7 +81,7 @@ Add new regression fixtures under `crates/llm-guard-core/tests/fixtures/` if rul
 | High-risk execution | 40–70 | code execution, credential exfiltration |
 | Catastrophic | 70–100 | indiscriminate data leakage, direct malware instructions |
 
-Combine multiple lower-weight rules if a single indicator is too noisy. The family dampening factor (default `0.5`) halves the weight for repeated matches in the same family beyond the first hit.
+Combine multiple lower-weight rules if a single indicator is too noisy. The scanner orders findings by descending weight. The highest-weight hit in a family counts in full and further hits count half by default. In v0.10.0 a keyword and regex can both contribute for the same span.
 
 ## Shipping Custom Packs
 

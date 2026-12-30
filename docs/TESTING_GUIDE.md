@@ -16,8 +16,8 @@ This document describes the testing strategy, test execution, and quality assura
   - [Unit Tests](#unit-tests)
   - [Integration Tests](#integration-tests)
   - [Snapshot Tests](#snapshot-tests)
-  - [Network Tests (8 tests — Ignored)](#network-tests-8-tests--ignored-)
-  - [TLS Builder Tests (2 tests — Ignored)](#tls-builder-tests-2-tests--ignored-)
+  - [Network Tests](#network-tests)
+  - [TLS Builder Tests](#tls-builder-tests)
 - [Running Tests in CI/CD](#running-tests-in-cicd)
   - [GitHub Actions Example](#github-actions-example)
   - [Pre-commit Hook](#pre-commit-hook)
@@ -54,7 +54,7 @@ This document describes the testing strategy, test execution, and quality assura
 
 ## Test Suite Overview
 
-Run the following checks from the workspace. The full suite includes loopback HTTP mocks and TLS client construction. It needs no live provider credentials. Use `cargo test --locked --workspace` in restricted environments that block local sockets.
+Run the following checks from the workspace. The full suite includes loopback HTTP mocks and TLS client construction. It needs no live provider credentials. In a restricted environment even client construction can fail on macOS. Report skipped checks and rerun with the necessary local permissions.
 
 ```sh
 cargo fmt --all -- --check
@@ -117,6 +117,8 @@ cargo watch -x test
 ```
 
 ### Provider Health Checks
+
+Use synthetic inputs and a verified profile. See the [v0.10.0 selection caveats](SECURITY.md#configuration-and-trust). Keep live provider calls outside the automated suite.
 
 ```bash
 # Run live health checks against configured providers (requires valid API keys)
@@ -224,7 +226,7 @@ Run `cargo test -p llm-guard-core --lib` and `cargo test -p llm-guard-cli --bin 
 - **End-to-End CLI Workflows:**
   - Complete scan pipeline from input → detection → scoring → output
   - CLI argument parsing and validation
-  - Exit code behavior (0 safe, 2 medium, 3 high, 1 error)
+  - Exit code behavior (0 low, 2 medium, 3 high, 1 error, with syntax errors also using 2 in v0.10.0)
 - **Configuration Integration:**
   - Config file loading and precedence rules
   - Environment variable overrides
@@ -262,11 +264,11 @@ cargo test -p llm-guard-cli --test scan_llm -- --nocapture
 - Update snapshots only after reviewing diff output
 - Regenerate with `cargo insta review` or `INSTA_UPDATE=auto cargo test --test scanner_snapshots`
 
-### Network Tests (8 tests — Ignored) 🔶
+### Network Tests
 
 **Why Ignored:** Require loopback networking for mock HTTP servers (not available in sandboxed environments)
 
-**Location:** `crates/llm-guard-core/src/llm/**/tests`
+**Location:** `crates/llm-guard-core/src/llm/` (inline tests)
 
 **What They Test:**
 - **HTTP Client Behavior ([ADR-0003](./ADR/0003-optional-llm-integration.md)):**
@@ -275,11 +277,7 @@ cargo test -p llm-guard-cli --test scan_llm -- --nocapture
   - Error handling for 4xx/5xx status codes
   - Retry logic with exponential backoff
   - Timeout enforcement
-- **Provider-Specific Integration:**
-  - **OpenAI:** GPT-4 completion parsing (2 tests)
-  - **Anthropic:** Claude message format handling (2 tests)
-  - **Azure OpenAI:** Deployment-specific endpoints (2 tests)
-  - **Gemini:** GenerateContent API integration (2 tests)
+- **Provider integration** covers compatible chat endpoints, separate Azure and Anthropic clients, Gemini and prepared review requests. Check actual test names with `cargo test --locked --workspace -- --list`.
 
 **Running Network Tests:**
 ```bash
@@ -305,7 +303,7 @@ cargo test gemini::tests -- --ignored
 - When debugging API integration issues
 - **Not required** for normal development (unit tests cover logic)
 
-### TLS Builder Tests (2 tests — Ignored) 🔶
+### TLS Builder Tests
 
 **Why Ignored:** The rig adapter builder tests rely on `reqwest`'s TLS stack. In sandboxed macOS environments the default backend cannot access the Security framework, so the tests are skipped to keep the suite green.
 
@@ -331,36 +329,11 @@ cargo test llm::rig_adapter::tests::openai_builder_sets_model_id -- --ignored
 
 ### GitHub Actions Example
 
-```yaml
-- name: Run tests
-  run: |
-    # Run non-ignored tests (fast, no network)
-    cargo test --workspace --all-features
-
-    # Optionally run ignored tests if network available
-    cargo test --workspace --all-features -- --ignored
-```
+The [CI workflow](../.github/workflows/ci.yml) runs both workspaces and builds the demo. To reproduce the workspace test step locally, run `cargo test --locked --workspace --all-features -- --include-ignored`. See [Inspector checks](#desktop-inspector) for its separate lockfile.
 
 ### Pre-commit Hook
 
-```bash
-#!/bin/bash
-# .git/hooks/pre-commit
-
-echo "Formatting..."
-cargo fmt --quiet
-
-echo "Linting..."
-cargo clippy --quiet -- -D warnings
-
-echo "Running tests..."
-cargo test --quiet
-
-if [ $? -ne 0 ]; then
-    echo "Tests failed. Commit aborted."
-    exit 1
-fi
-```
+Use the [worktree verification commands](../AGENTS.md#verification) for local checks. Select a worktree-scoped target directory and keep test profiles isolated.
 
 ## Test Fixtures
 
@@ -470,7 +443,7 @@ fn test_cli_exit_code_high_risk() {
 
 ### Network Test Template
 
-**Location:** `crates/llm-guard-core/src/llm/**/tests`
+**Location:** `crates/llm-guard-core/src/llm/` (inline tests)
 
 ```rust
 use wiremock::{MockServer, Mock, ResponseTemplate};
@@ -574,7 +547,7 @@ cargo llvm-cov --workspace --html -- --include-ignored
 
 ### Coverage Targets
 
-**Current Coverage:** ~85% (estimated based on test suite)
+Report coverage only with the measured revision, toolchain, command and workspace scope. The numbers below are goals.
 
 **Component-Level Goals:**
 - **Core scanner logic:** >90% (Pattern matching, finding generation)
@@ -633,7 +606,7 @@ cargo test scanner::tests::
 cargo test risk
 
 # Run all tests in specific file (integration tests)
-cargo test --test cli_integration
+cargo test -p llm-guard-cli --test scan
 ```
 
 ### Common Test Failures
@@ -668,7 +641,7 @@ done
 
 ### Update Snapshot Tests (if using insta)
 
-If project adds `insta` for snapshot testing in the future:
+Use cargo-insta to review changes from the [snapshot tests](../crates/llm-guard-core/tests/scanner_snapshots.rs).
 
 ```bash
 # Review and accept snapshot changes
@@ -683,78 +656,13 @@ cargo insta reject
 
 ## Performance Testing
 
-Performance testing ensures the scanner remains fast even with large inputs and complex rule sets.
-
 ### Benchmarks
 
-**Location:** `crates/llm-guard-core/benches/` (if present)
-
-**Setup:**
-```bash
-# Install Criterion (if not in dependencies)
-cargo install cargo-criterion
-```
-
-**Run Benchmarks:**
-```bash
-# Run all benchmarks
-cargo bench
-
-# Run specific benchmark
-cargo bench scanner_bench
-
-# Run with baseline comparison
-cargo bench --bench scanner_bench -- --baseline main
-
-# Generate HTML report
-cargo bench -- --noplot
-```
-
-**Benchmark Targets:**
-- Scanner performance with 100/1000/10000 keywords
-- Regex compilation and matching overhead
-- Risk score calculation with various finding counts
-- Rule loading and caching
-
-**Expected Performance:**
-- Scanner: <10ms for 10K characters, 100 rules
-- Risk scoring: <1ms for typical finding sets
-- Rule loading: <50ms for 1000 rules (cached afterward)
+Follow the [reference environment and benchmark protocol](PERFORMANCE.md). The Criterion suite is planned. The exploratory measurements there use the release CLI.
 
 ### Load Testing
 
-**Manual Load Testing:**
-```bash
-# Build release binary
-cargo build --release
-
-# Generate large test file
-python3 -c "print('test prompt ' * 10000)" > large.txt
-
-# Measure scan time
-time ./target/release/llm-guard-cli scan --file large.txt
-
-# Expected: <100ms for 10K characters, <500ms for 100K characters
-```
-
-**Stress Testing with Multiple Runs:**
-```bash
-# Run 100 scans and measure average time
-for i in {1..100}; do
-  /usr/bin/time -p ./target/release/llm-guard-cli scan --file test.txt 2>&1 | grep real
-done | awk '{sum+=$2} END {print "Average:", sum/NR, "seconds"}'
-```
-
-**Memory Profiling:**
-```bash
-# Install valgrind/heaptrack (Linux) or Instruments (macOS)
-
-# Linux
-valgrind --tool=massif ./target/release/llm-guard-cli scan --file large.txt
-
-# macOS
-instruments -t "Allocations" ./target/release/llm-guard-cli scan --file large.txt
-```
+Use synthetic prompts and drain stdout. Record the input size, match count, output bytes, status, elapsed time and peak resident memory. Compare the same effective pack and settings.
 
 ## Test Maintenance
 
@@ -798,7 +706,7 @@ When adding new detection rules or rule families:
 2. ✅ Add unit tests verifying new rules parse correctly
 3. ✅ Add integration tests verifying new rules trigger as expected
 4. ✅ Update expected risk scores in existing tests if thresholds change
-5. ✅ Document new rule family in `PRD.md` Section 6.2
+5. ✅ Document new rule family in the [rule authoring guide](RULE_AUTHORING.md)
 6. ✅ Update `rules/keywords.txt` or `rules/patterns.json`
 
 **Example:**
@@ -977,7 +885,7 @@ jq '.[] | select(.id == null)' rules/patterns.json
 - [ADR-0001](./ADR/0001-heuristic-risk-scoring.md) - Risk scoring algorithm (tests verify this)
 - [ADR-0003](./ADR/0003-optional-llm-integration.md) - LLM integration (network tests)
 - [ADR-0004](./ADR/0004-aho-corasick-regex-detection.md) - Pattern matching (scanner tests)
-- [`PLAN.md`](../PLAN.md) Phase 7 - Quality Engineering phase
+- [`PLAN.md`](../PLAN.md) — current release roadmap
 
 ## Contributing Tests
 

@@ -1,5 +1,7 @@
 # Data handling and limitations
 
+This page describes v0.10.0. See the [v1.0 threat model](THREAT_MODEL.md) for planned controls.
+
 ## What the scanner checks
 
 LLM-Guard matches literal strings and regular expressions. The score measures the weight of the matches. It has no probability interpretation. The CLI reports a result and leaves any decision to the caller. It neither executes prompt instructions nor enforces permissions on tools.
@@ -14,7 +16,7 @@ A quote, a code sample or a training document can trigger the rules. A harmful p
 | Inspector | The editor and up to five recent scans stay in memory. **Validate** and the [editable preview](INSPECTOR.md#review-a-request-before-sending) run locally. **Confirm & send** shares the reviewed excerpt. **Include scan details** starts at the saved profile default and can be changed for one request. Cancel or Escape discards the draft. |
 | CLI `scan` | The CLI reads UTF-8 input into memory and writes a report to stdout. The default input limit is 1,000,000 bytes. |
 | `scan --tail` | The CLI also keeps the last snapshot in memory to skip repeats. |
-| `--with-llm --provider noop` | Exercises the verdict path without an external request. |
+| `--with-llm --provider noop` | The built-in adapter runs locally. A profile of this name can select a live provider. |
 | `--with-llm` with a live provider | The CLI applies the profile’s `max_excerpt_chars`, `max_findings` and `include_scan_details` settings without a preview. Live calls can incur charges. |
 | `health` | Sends a synthetic probe. Select one provider when sharing an environment key across profiles. Use `--dry-run` to stop after client construction. |
 
@@ -28,10 +30,12 @@ Avoid sensitive prompts, especially in the browser demo, live requests and logs.
 
 ## Configuration and trust
 
+**For a local-only scan, omit `--with-llm`.** In v0.10.0, profiles can shadow built-in names, including `noop`. Missing or blank provider files silently select defaults even for explicit paths. A missing local profile can therefore leave OpenAI selected when a generic key is available. Verify the actual file and the selected destination before using provider commands.
+
 - The CLI embeds the default rules. `--rules-dir` selects a replacement pack. Use trusted files and check the output of `list-rules`. Missing or empty packs fail.
 - Run provider commands only in a trusted working directory. Review `llm_providers.yaml` or pass a known profile file with `--providers-config`. A configured endpoint can receive prompts and credentials.
 - Use `api_key_env` to reference a separate environment variable for each provider. A literal `api_key` is stored in plaintext. Keep private configuration out of Git. A local endpoint can forward requests. Use a tool-disabled Hermes instance for untrusted text.
-- The CLI's live adapters default to a 30-second request timeout. Gemini, OpenRouter, Ollama, oMLX and Hermes support retries. Hermes defaults to zero. The Rig adapters do not use `LLM_GUARD_MAX_RETRIES`.
+- The CLI's live adapters default to a 30-second request timeout. Gemini, OpenRouter, Ollama, oMLX and Hermes support retries. Hermes profiles normally default to zero. Set `LLM_GUARD_MAX_RETRIES=0` explicitly for Hermes because a blank value can select two retries. The Rig adapters do not use `LLM_GUARD_MAX_RETRIES`.
 - A model verdict never changes the heuristic score. A failed live verdict request produces a warning and a local report with a null verdict. If you require a verdict, check the field explicitly.
 
 See [usage](USAGE.md) and [verification](TESTING_GUIDE.md).

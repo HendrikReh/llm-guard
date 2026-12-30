@@ -1,6 +1,6 @@
 # Hackathon context
 
-This repository was created for Maven’s [AI Coding Accelerator](https://maven.com/nila/ai-coding-accelerator) hackathon as a focused experiment in AI-assisted software delivery.
+See the [archived project materials](archive/README.md) for the documents used at the time. This repository was created for Maven’s [AI Coding Accelerator](https://maven.com/nila/ai-coding-accelerator) hackathon as a focused experiment in AI-assisted software delivery.
 
 ## Goals of This Hackathon
 
@@ -12,9 +12,7 @@ This repository was created for Maven’s [AI Coding Accelerator](https://maven.
 ## How the team worked
 
 - GPT-5 Codex handled most implementation. Claude Code reviewed and documented.
-- [`AGENTS.md`](../AGENTS.md) lets any assistant join with full context.
-- [`PLAN.md`](../PLAN.md) logs granular progress and decisions.
-- [`PRD.md`](../PRD.md) governed scope and rubric changes.
+- The original AGENTS.md documented conventions, PLAN.md recorded progress and PRD.md governed scope and rubric changes.
 - RepoPrompt and Context7 MCP servers kept AI agents aware of repository state.
 
 ## AI-Assisted Development Insights

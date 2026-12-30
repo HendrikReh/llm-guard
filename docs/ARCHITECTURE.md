@@ -4,6 +4,8 @@ This document summarises the moving pieces that turn raw prompt text into an act
 
 ## CLI data flow
 
+The implementation below describes v0.10.0. See the [target architecture](#target-architecture-for-v1) for the planned changes.
+
 ```
         ┌────────────┐
         │ CLI Inputs │  (stdin | file | --tail)
@@ -84,6 +86,24 @@ docs/
   ARCHITECTURE.md         # this file
   RULE_AUTHORING.md       # rule authoring guidance
 ```
+
+## Target architecture for v1
+
+The current web bridge creates a scanner per call. The native CLI and Inspector already reuse prepared matchers. A shared compiled core makes reuse the default for all three.
+
+```text
+CLI / Inspector ──→ configuration, credentials and policy
+         │                       │
+         ▼                       ▼
+WASM → compiled scanner ──→ complete assessment ──→ local reporting
+         ▲                       │
+         │                       ▼ explicit consent in native apps
+   validated packs        disclosure policy → prepared request
+                                              ↓
+                                provider transport → validated verdict
+```
+
+The [engine](ADR/0005-engine.md) owns validated input, immutable matchers and [scoring](ADR/0006-evidence.md). Interpreting a score, choosing credentials, reading files and making network requests belong to consumers. Keep the existing browser demo local. Native applications share [provider preparation](ADR/0007-provider-boundaries.md). Inspector additionally requires preview confirmation. The optional verdict is attached after scoring.
 
 ## Further Reading
 

@@ -141,7 +141,7 @@ Choose a saved profile by name, for example `llm-guard-cli scan --file examples/
 | `anthropic` | Anthropic root URL, model, key and optional `api_version`. |
 | `gemini` | Google Generative Language root URL, model and key. |
 | `azure` | Azure OpenAI resource URL, `deployment` or model, key and optional `api_version`. |
-| `noop` | No network request or key. Use to exercise the optional review path. |
+| `noop` | The built-in adapter needs no network or key. Verify the actual provider field because a profile name alone can be misleading. |
 
 Ollama, oMLX, Hermes and OpenRouter use Chat Completions. Supply a server root, a versioned base ending in `/v1` or a complete URL ending in `/chat/completions`. Local presets permit keyless requests. Supply a profile-specific key when the server requires authentication.
 
