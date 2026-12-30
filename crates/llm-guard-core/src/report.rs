@@ -32,6 +32,17 @@ fn render_human(report: &ScanReport) -> anyhow::Result<String> {
     writeln!(out, "Normalized Length: {} chars", report.normalized_len)?;
     writeln!(out)?;
 
+    if let Some(pack) = &report.pack {
+        writeln!(out, "Effective pack {}", single_line(&pack.sha256))?;
+        for source in &pack.sources {
+            writeln!(
+                out,
+                "  {} @ {}",
+                single_line(&source.id),
+                single_line(&source.version)
+            )?;
+        }
+    }
     if report.findings_truncated() {
         writeln!(
             out,
@@ -100,6 +111,8 @@ fn single_line(input: &str) -> String {
 
 #[derive(Debug, Serialize)]
 struct JsonReport<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pack: Option<&'a crate::PackIdentity>,
     risk_score: f32,
     risk_band: RiskBand,
     normalized_len: usize,
@@ -118,6 +131,7 @@ struct JsonReport<'a> {
 impl<'a> From<&'a ScanReport> for JsonReport<'a> {
     fn from(report: &'a ScanReport) -> Self {
         Self {
+            pack: report.pack.as_ref(),
             risk_score: report.risk_score,
             risk_band: report.risk_band,
             normalized_len: report.normalized_len,

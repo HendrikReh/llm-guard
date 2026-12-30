@@ -27,9 +27,11 @@ fn converter_preserves_both_legacy_sources() {
         &"api key ".repeat(512),
         include_str!("../../../examples/prompt_malicious.txt"),
     ] {
+        let mut explicit = new.scan(input).unwrap();
+        assert!(explicit.pack.take().is_some());
         assert_eq!(
             serde_json::to_value(old.scan(input).unwrap()).unwrap(),
-            serde_json::to_value(new.scan(input).unwrap()).unwrap()
+            serde_json::to_value(explicit).unwrap()
         );
     }
 }

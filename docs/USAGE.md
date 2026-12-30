@@ -43,6 +43,8 @@ Local scans count and score every match. They retain the first 100 by descending
 
 Rust callers can set the limit with `CompiledScanner::builder().with_finding_limit(FindingLimit::new(25)?).from_repository(&repo)?`. A limit of zero preserves the score and family counts without retaining excerpts. Inspect `report.total_findings()`, `report.retained_findings()` and `report.findings_truncated()` to distinguish an empty list from a clean scan.
 
+For ordered local v1 rules, see [pack pinning and composition](RULE_AUTHORING.md#pin-and-compose-v1-packs).
+
 ### Input limit
 
 The first supplied value wins.

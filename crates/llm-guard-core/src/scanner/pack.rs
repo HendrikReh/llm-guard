@@ -1,5 +1,7 @@
 //! Explicit, versioned interchange for rules. Composition is separate from parsing.
+mod composition;
 use super::{Rule, RuleFamily, RuleId, RuleKind, ScanError, Weight};
+pub use composition::{EffectivePack, PackIdentity, PackLayer, PackPin};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use thiserror::Error;
@@ -12,6 +14,14 @@ const MAX_PATTERN: usize = 4096;
 #[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum PackError {
+    #[error("pack ID, version or content does not match pin")]
+    Pin,
+    #[error("duplicate layer or invalid override or disable operation")]
+    Conflict,
+    #[error("could not encode pack identity")]
+    Encoding,
+    #[error("could not read local pack")]
+    Read,
     #[error("invalid rule pack JSON or fields at line {0}")]
     Json(usize),
     #[error("unsupported rule pack schema version {0}")]
@@ -78,6 +88,21 @@ fn valid_key(s: &str) -> bool {
 }
 
 impl RulePack {
+    pub fn bundled() -> Result<Self, PackError> {
+        Self::from_json(include_bytes!("../../../../rules/bundled.v1.json"))
+    }
+
+    /// Enforce the input ceiling before buffering an entire file.
+    pub fn read(reader: impl std::io::Read) -> Result<Self, PackError> {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        reader
+            .take(MAX_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| PackError::Read)?;
+        Self::from_json(&bytes)
+    }
+
     pub fn from_json(bytes: &[u8]) -> Result<Self, PackError> {
         if bytes.len() > MAX_BYTES {
             return Err(PackError::Limit);

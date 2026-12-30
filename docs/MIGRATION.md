@@ -76,3 +76,5 @@ Source builds expose scanner and report types through the crate root. After migr
 | Unused `VerdictProvider` | `llm_guard_providers::LlmClient` in the native application |
 
 Run `cargo run --locked -p llm-guard-core --example extend` for the [downstream example](../crates/llm-guard-core/examples/extend.rs). A trusted `Detector` replaces one named rule’s matcher and emits nonempty, ordered, non-overlapping byte spans. Invalid spans, duplicate bindings and missing IDs fail explicitly. Reload preserves bindings. A `ScoringStrategy` derives a checked final score from the complete breakdown. The configured thresholds map that score to the band. The breakdown still describes the built-in contributions and its own score method returns the baseline. Extensions are trusted in-process Rust code and must bound their own work.
+
+Explicit v1 scans attach an optional `pack` identity to `ScanReport`. Prefer constructors, or add `pack: None` to legacy struct literals. Existing unversioned CLI reports keep their shape. See [manifest semantics](RULE_AUTHORING.md#pin-and-compose-v1-packs).

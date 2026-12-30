@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::Arc;
@@ -8,6 +9,7 @@ use clap::{Parser, Subcommand};
 mod configuration;
 use configuration::Config;
 mod migration;
+mod packs;
 use llm_guard_core::{
     render_report, CompiledScanner, FileRuleRepository, OutputFormat, RiskBand, RiskThresholds,
     RuleKind, ScanReport, ScoreBreakdown,
@@ -61,6 +63,11 @@ enum Commands {
         #[command(subcommand)]
         command: migration::Command,
     },
+    /// Print the content pin for a local v1 pack (default: embedded v1).
+    PackPin {
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
     /// List all loaded rules.
     ListRules {
         /// Emit rules as JSON instead of human-readable text.
@@ -69,6 +76,9 @@ enum Commands {
     },
     /// Scan input (stdin or file) and produce a risk report.
     Scan {
+        /// Use an ordered, pinned local rule composition.
+        #[arg(long, conflicts_with = "rules_dir")]
+        pack_manifest: Option<PathBuf>,
         /// Optional path to a file to scan; omit to read from stdin.
         #[arg(long)]
         file: Option<PathBuf>,
@@ -391,17 +401,32 @@ async fn run() -> Result<i32> {
             list_rules(rules, json)?;
             Ok(0)
         }
+        Commands::PackPin { file } => {
+            packs::print_pin(file.as_deref())?;
+            Ok(0)
+        }
         Commands::Scan {
+            pack_manifest,
             file,
             json,
             tail,
             with_llm,
             overrides,
         } => {
+            // Clap resolves subcommand conflicts before propagating leading global flags.
+            if cli.rules_dir.is_some() && pack_manifest.is_some() {
+                bail!("choose either --rules-dir or --pack-manifest");
+            }
             let config = load(with_llm)?;
             let max_input_bytes = config.max_input_bytes;
+            let scanner = match pack_manifest {
+                Some(path) => packs::compile(&path)?,
+                None => CompiledScanner::builder()
+                    .from_repository(&rules)
+                    .with_context(|| format!("failed to compile {}", rules.source_label()))?,
+            };
             scan_input(
-                rules,
+                scanner,
                 ScanInputOptions {
                     file: file.as_deref(),
                     json,
@@ -483,7 +508,7 @@ fn list_rules(repo: FileRuleRepository, json: bool) -> Result<()> {
 }
 
 async fn scan_input(
-    repo: FileRuleRepository,
+    scanner: CompiledScanner,
     options: ScanInputOptions<'_>,
     config: &Config,
 ) -> Result<i32> {
@@ -495,11 +520,6 @@ async fn scan_input(
         overrides,
         max_input_bytes,
     } = options;
-
-    // Validate the pack before waiting for stdin or an update to an empty log.
-    let scanner = CompiledScanner::builder()
-        .from_repository(&repo)
-        .with_context(|| format!("failed to compile {}", repo.source_label()))?;
 
     let llm_client: Option<Arc<dyn LlmClient>> = if with_llm {
         let target = config
@@ -521,7 +541,7 @@ async fn scan_input(
                 .poll(&scanner, file, json, llm_client.as_deref(), max_input_bytes)
                 .await?
             {
-                println!("{output}");
+                writeln!(std::io::stdout(), "{output}")?;
             }
             tokio::select! {
                 _ = sleep(Duration::from_secs(2)) => {},
@@ -545,7 +565,7 @@ async fn scan_input(
                 OutputFormat::Human
             },
         )?;
-        println!("{}", rendered);
+        writeln!(std::io::stdout(), "{rendered}")?;
         Ok(exit_code_for_band(report.risk_band))
     }
 }

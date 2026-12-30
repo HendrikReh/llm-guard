@@ -7,7 +7,7 @@ mod error;
 mod pack;
 pub use domain::*;
 pub use error::*;
-pub use pack::{PackError, RulePack};
+pub use pack::{EffectivePack, PackError, PackIdentity, PackLayer, PackPin, RulePack};
 /// Byte span within the scanned text `(start, end)` where `start <= end`.
 pub mod file_repository;
 
@@ -204,6 +204,9 @@ pub struct LlmVerdict {
 /// End-to-end report produced by the scanner pipeline.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanReport {
+    /// Present only for explicit v1 packs. Legacy reports keep their original wire format.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack: Option<PackIdentity>,
     #[serde(deserialize_with = "domain::score")]
     pub risk_score: f32,
     pub findings: Vec<Finding>,
@@ -295,6 +298,7 @@ impl ScanReport {
     ) -> Self {
         let clamped_score = risk_score.clamp(0.0, 100.0);
         Self {
+            pack: None,
             risk_band: RiskBand::from_score(clamped_score),
             risk_score: clamped_score,
             findings,
@@ -313,6 +317,7 @@ impl ScanReport {
     ) -> Self {
         let risk_score = breakdown.risk_score();
         Self {
+            pack: None,
             risk_band: RiskBand::from_score_with_thresholds(risk_score, thresholds),
             risk_score,
             findings,

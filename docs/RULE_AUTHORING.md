@@ -109,4 +109,20 @@ The [JSON Schema](../schemas/rule-pack-v1.schema.json) describes the interchange
 
 Enabled keywords share one case mode, either `sensitive` or `ascii_insensitive`, retaining the shared automaton’s non-overlap behavior. Regex rules use `pattern` and Rust regex inline flags such as `(?i)`. The converter preserves legacy sensitivity and inline flags. Disabled rules contribute no matches. At least one rule must be enabled.
 
-The Rust parser additionally checks byte lengths, uniqueness and cross-rule constraints. Limits are 5 MiB of JSON, 1,000 rules, 4 KiB per pattern and 128 UTF-8 bytes per identifier or tag. Unknown fields and versions fail. Building compiles enabled matchers and can fail independently of parsing. Use trusted local sources while aggregate compilation budgets and multi-pack composition remain separate work.
+The Rust parser additionally checks byte lengths, uniqueness and cross-rule constraints. Limits are 5 MiB of JSON, 1,000 rules, 4 KiB per pattern and 128 UTF-8 bytes per identifier or tag. Unknown fields and versions fail. Building compiles enabled matchers and can fail independently of parsing. Use only trusted local manifests.
+
+## Pin and compose v1 packs
+
+Source builds accept a [manifest](../schemas/pack-manifest-v1.schema.json) with one to sixteen layers. Start with the [embedded example](../examples/bundled.manifest.json).
+
+```sh
+llm-guard-cli pack-pin
+llm-guard-cli pack-pin --file rules/bundled.v1.json
+llm-guard-cli scan --pack-manifest examples/bundled.manifest.json --file examples/prompt_safe.txt --json
+```
+
+Omit `file` for the embedded v1 pack. To add a local layer, set `file` relative to the manifest and copy the reviewed output of `pack-pin --file PATH` into that layer’s `pin`. The ID, version and SHA-256 of compact typed JSON must all agree. Whitespace and object key order do not affect pins. Keep the approved manifest under review separately from its inputs. This is a replay check, with no network retrieval or signature verification.
+
+Layers have unique pack IDs. New rules append in source order. To replace a rule, include the full new entry and list its ID in that layer’s `overrides` array. The earlier position remains stable for ties. Finally apply the manifest’s top-level `disable` array of active rule IDs. Unused overrides, duplicate actions, unknown IDs, inconsistent keyword case and an empty active set fail before input. Use either a manifest or `--rules-dir` on a scan. Tail mode compiles once.
+
+For Rust use `EffectivePack::compose` and `ScannerBuilder::build_composed`. Explicit v1 JSON reports include `pack.sources` in order, replaced IDs as [pack ID, rule ID] pairs in `overrides`, final `disabled` IDs and a SHA-256 of compact JSON [1, ordered final entries]. The digest includes disabled entries. Detector bindings and scoring are separate from rule identity. Legacy scans omit the pack field.

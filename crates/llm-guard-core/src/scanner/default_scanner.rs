@@ -23,6 +23,7 @@ const MAX_EXCERPT_CHARS: usize = 240;
 /// Immutable snapshot of a validated pack. All matcher construction happens at build time.
 pub struct CompiledScanner {
     compiled: CompiledRules,
+    identity: Option<super::PackIdentity>,
     config: RiskConfig,
     limit: FindingLimit,
     scoring: Option<Box<dyn ScoringStrategy>>,
@@ -59,6 +60,7 @@ impl ScannerBuilder {
     pub fn build(self, rules: &[Rule]) -> Result<CompiledScanner, ScanError> {
         self.config.validate()?;
         Ok(CompiledScanner {
+            identity: None,
             compiled: CompiledRules::compile(rules, self.detectors, None)?,
             scoring: self.scoring,
             config: self.config,
@@ -68,8 +70,27 @@ impl ScannerBuilder {
     /// Compile only enabled rules with the families and case policy declared by the pack.
     pub fn build_pack(self, pack: &super::RulePack) -> Result<CompiledScanner, ScanError> {
         self.config.validate()?;
+        let identity = pack
+            .identity()
+            .map_err(|_| ScanError::Resource("pack identity"))?;
+        self.compile_pack(pack, identity)
+    }
+    /// Compile an ordered composition that has passed pin and conflict checks.
+    pub fn build_composed(
+        self,
+        effective: &super::EffectivePack,
+    ) -> Result<CompiledScanner, ScanError> {
+        self.config.validate()?;
+        self.compile_pack(&effective.pack, effective.identity.clone())
+    }
+    fn compile_pack(
+        self,
+        pack: &super::RulePack,
+        identity: super::PackIdentity,
+    ) -> Result<CompiledScanner, ScanError> {
         let rules: Vec<_> = pack.enabled().collect();
         Ok(CompiledScanner {
+            identity: Some(identity),
             compiled: CompiledRules::compile(&rules, self.detectors, Some(pack))?,
             scoring: self.scoring,
             config: self.config,
@@ -113,6 +134,7 @@ impl CompiledScanner {
                 &self.config.thresholds,
             );
         }
+        report.pack = self.identity.clone();
         Ok(report)
     }
     /// Read a fresh snapshot, keeping this scanner usable if compilation fails.
@@ -123,6 +145,7 @@ impl CompiledScanner {
         let next =
             CompiledRules::compile(&repo.read_fresh()?, self.compiled.bindings.clone(), None)?;
         self.compiled = next;
+        self.identity = None;
         Ok(())
     }
 }

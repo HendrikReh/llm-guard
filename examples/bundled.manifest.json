@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "layers": [
+    {
+      "pin": {
+        "id": "llm-guard.bundled",
+        "version": "0.10.0",
+        "sha256": "5a62192a52c1edad19a47ff45361264c2596c2c0ef6843cd9cd7345c1bab8d11"
+      }
+    }
+  ]
+}
