@@ -106,3 +106,18 @@ Every case scans the same 10,000 ASCII characters with 100 reconciled groups. On
 ```sh
 CARGO_TARGET_DIR="$PWD/target" cargo bench --locked -p llm-guard-core --features bench-internals --bench scanner -- 'candidate_v2/'
 ```
+
+## Streaming reports on the reference Mac
+
+The [full run at 91422a7](performance/cli-91422a7.json) covered 48 CLI scenarios with 30 timed trials each on the M4 Pro. All totals, retained counts and exits matched 2d910f0. Dense 1 MB scans counted 125,000 matches and retained 100. Standard JSON now omits excerpts and adds explicit status and counts. These changes reduced dense JSON output from 27,443 to 12,184 bytes. Both runs use legacy scoring. Candidate v2 remains opt-in through Rust.
+
+| Dense 1 MB case | Median ms | p95 ms | Peak RSS MB | Output bytes |
+| --- | ---: | ---: | ---: | ---: |
+| stdin JSON | 27.88 | 36.53 | 10.81 | 12,184 |
+| file JSON | 28.23 | 33.78 | 10.86 | 12,184 |
+| stdin human | 27.82 | 38.34 | 11.35 | 17,470 |
+| file human | 28.34 | 79.94 | 11.42 | 17,470 |
+
+Maximum RSS was 11,419,648 bytes across the full run, below the 50,000,000-byte limit. The slowest 10,000-scalar p95 was 76.02 ms. File startup exceeded the 50 ms gate in both modes, reaching 58.60 ms. Ordinary 1 MB file JSON reached 143.89 ms p95.
+
+The [repeat](performance/cli-91422a7-repeat.json) used the same binary and harness for all four startup and eight 1 MB scenarios. Peak RSS was 11,354,112 bytes. The slowest startup p95 fell to 44.89 ms, while dense file JSON reached 156.19 ms p95. All output sizes, counts and exits matched the first run. Builds had finished but system load was high. The one-minute load average reached 95.42 during the first run and fell from 76.56 to 70.19 during the repeat. Temperature and drive link speed were unrecorded. Repeat on an idle Mac before qualifying latency.
