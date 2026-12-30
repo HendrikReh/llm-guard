@@ -6,9 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use thiserror::Error;
 
-const MAX_BYTES: usize = 5 * 1024 * 1024;
-const MAX_RULES: usize = 1000;
-const MAX_PATTERN: usize = 4096;
+use super::budget::{FILE_BYTES as MAX_BYTES, PATTERN_BYTES as MAX_PATTERN, RULES as MAX_RULES};
 
 /// Invalid pack diagnostics omit untrusted pattern and document contents.
 #[non_exhaustive]
@@ -66,6 +64,8 @@ struct Entry {
 /// Validated v1 pack. Parse with [RulePack::from_json] to enforce the byte ceiling.
 #[derive(Serialize)]
 pub struct RulePack {
+    #[serde(skip)]
+    source_bytes: usize,
     schema_version: u32,
     pack_id: String,
     pack_version: String,
@@ -115,6 +115,7 @@ impl RulePack {
             rules,
         } = serde_json::from_slice(bytes).map_err(|e| PackError::Json(e.line()))?;
         Self {
+            source_bytes: bytes.len(),
             schema_version,
             pack_id,
             pack_version,
@@ -150,6 +151,7 @@ impl RulePack {
             });
         }
         Self {
+            source_bytes: 0,
             schema_version: 1,
             pack_id: pack_id.into(),
             pack_version: pack_version.into(),
@@ -165,7 +167,16 @@ impl RulePack {
         &self.pack_version
     }
 
-    fn checked(self) -> Result<Self, PackError> {
+    fn checked(mut self) -> Result<Self, PackError> {
+        // Converted inputs have no original JSON. Charge their canonical representation.
+        if self.source_bytes == 0 {
+            self.source_bytes = serde_json::to_vec(&self)
+                .map_err(|_| PackError::Encoding)?
+                .len();
+        }
+        if self.source_bytes > MAX_BYTES {
+            return Err(PackError::Limit);
+        }
         if self.schema_version != 1 {
             return Err(PackError::Version(self.schema_version));
         }

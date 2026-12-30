@@ -1144,6 +1144,7 @@ dependencies = [
  "once_cell",
  "proptest",
  "regex",
+ "regex-automata",
  "serde",
  "serde_json",
  "sha2",

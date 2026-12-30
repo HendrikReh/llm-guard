@@ -93,12 +93,20 @@ impl EffectivePack {
         let mut positions = HashMap::new();
         let mut rules = Vec::new();
         let mut count = 0;
+        let mut source_bytes = 0;
+        if disable.len() > MAX_RULES {
+            return Err(PackError::Limit);
+        }
         for PackLayer {
             pack,
             pin,
             overrides: allowed,
         } in layers
         {
+            source_bytes += pack.source_bytes;
+            if source_bytes > super::MAX_BYTES || sources.len() >= 16 {
+                return Err(PackError::Limit);
+            }
             count += pack.rules.len();
             if count > MAX_RULES || allowed.len() > pack.rules.len() {
                 return Err(PackError::Limit);
@@ -141,6 +149,7 @@ impl EffectivePack {
             rules[slot].enabled = false;
         }
         let pack = RulePack {
+            source_bytes,
             schema_version: 1,
             pack_id: "effective".into(),
             pack_version: "1".into(),

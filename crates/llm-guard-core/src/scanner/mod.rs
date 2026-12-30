@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+mod budget;
 pub mod default_scanner;
 mod domain;
 mod error;

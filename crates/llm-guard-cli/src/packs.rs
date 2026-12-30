@@ -36,6 +36,7 @@ fn file_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PathBuf>, 
 }
 
 fn read(path: &Path, remaining: &mut usize) -> Result<Vec<u8>> {
+    ensure!(path.is_file(), "expected a local regular file");
     let file = File::open(path).context("could not open rule source")?;
     ensure!(file.metadata()?.is_file(), "expected a local regular file");
     let mut bytes = Vec::new();
@@ -66,8 +67,11 @@ pub fn print_pin(file: Option<&Path>) -> Result<()> {
 
 pub fn compile(path: &Path) -> Result<CompiledScanner> {
     let mut remaining = 5 * 1024 * 1024;
-    let manifest: Manifest = serde_json::from_slice(&read(path, &mut remaining)?)
-        .map_err(|_| anyhow::anyhow!("invalid pack manifest"))?;
+    let mut manifest_limit = 256 * 1024;
+    let bytes = read(path, &mut manifest_limit)?;
+    remaining -= bytes.len();
+    let manifest: Manifest =
+        serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid pack manifest"))?;
     ensure!(
         manifest.schema_version == 1 && (1..=16).contains(&manifest.layers.len()),
         "invalid manifest version or layer count"

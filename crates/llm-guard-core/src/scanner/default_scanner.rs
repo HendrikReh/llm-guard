@@ -10,7 +10,8 @@ use aho_corasick::AhoCorasick;
 
 use super::{Detector, ScoringStrategy};
 type Bindings = Vec<(RuleId, Arc<dyn Detector>)>;
-use regex::Regex;
+use super::budget;
+use regex_automata::meta::Regex;
 
 #[cfg(test)]
 use super::{RiskBand, RiskThresholds};
@@ -121,6 +122,11 @@ impl CompiledScanner {
     pub fn builder() -> ScannerBuilder {
         ScannerBuilder::default()
     }
+    /// Approximate heap bytes reported by the compiled built-in automata.
+    /// Excludes transient builder allocations, search caches and custom detectors.
+    pub fn matcher_bytes(&self) -> usize {
+        self.compiled.matcher_bytes
+    }
     pub fn bundled() -> Result<Self, ScanError> {
         Self::builder().from_repository(&super::file_repository::FileRuleRepository::bundled())
     }
@@ -157,6 +163,7 @@ struct CompiledRules {
     families: Vec<RuleFamily>,
     keywords: Option<AhoCorasick>,
     patterns: Vec<(Regex, usize)>,
+    matcher_bytes: usize,
 }
 
 impl CompiledRules {
@@ -168,6 +175,7 @@ impl CompiledRules {
         if rules.is_empty() {
             return Err(RuleSourceError::Empty.into());
         }
+        budget::check_rules(rules)?;
         let mut ids = std::collections::HashSet::new();
         for rule in rules {
             rule.validate()?;
@@ -192,11 +200,16 @@ impl CompiledRules {
         } else {
             Some(
                 AhoCorasick::builder()
+                    .kind(Some(aho_corasick::AhoCorasickKind::ContiguousNFA))
                     .ascii_case_insensitive(pack.is_some_and(super::RulePack::fold_keywords))
                     .build(rules[..prefix].iter().map(|r| &r.pattern))
                     .map_err(|_| ScanError::Keywords)?,
             )
         };
+        let mut matcher_bytes = 0;
+        if let Some(ac) = &keywords {
+            budget::charge(&mut matcher_bytes, ac.memory_usage())?;
+        }
         let mut patterns = Vec::new();
         let declared: std::collections::HashMap<_, _> =
             pack.into_iter().flat_map(|p| p.families()).collect();
@@ -207,8 +220,7 @@ impl CompiledRules {
                 None => RuleId::new(rule.id.clone())?.legacy_family()?,
             });
             if index >= prefix && !bound.contains(&rule.id) {
-                let regex = Regex::new(&rule.pattern)
-                    .map_err(|_| ScanError::Compilation(rule.id.clone()))?;
+                let regex = budget::pattern(rule, &mut matcher_bytes)?;
                 patterns.push((regex, index));
             }
         }
@@ -228,6 +240,7 @@ impl CompiledRules {
             families,
             keywords,
             patterns,
+            matcher_bytes,
         })
     }
 

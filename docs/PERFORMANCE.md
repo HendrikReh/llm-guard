@@ -82,3 +82,17 @@ At 2d910f0 the [CLI run](performance/cli-2d910f0.json) used the same 48 scenario
 Maximum measured RSS was 11,403,264 bytes. The slowest startup p95 was 24.84 ms and the slowest 10,000-scalar p95 was 20.83 ms. These observations meet the numerical gates. Startup and short cases took longer than in the historical run. The build jobs for this checkout had finished, but system load remained elevated (one-minute average 47.13 at start and 38.57 at finish). Temperature and link speed were unrecorded. Treat latency comparisons as provisional and repeat on a quiet machine before release qualification.
 
 The [Node 22.22.3 run](performance/wasm-2d910f0.json) loaded 1,296,962 WASM bytes. Initialization took 34.04 ms and the first ordinary scan took 15.54 ms. With the compiled scanner cached, repeated p95 was 0.45 ms ordinary, 0.21 ms Unicode and 0.66 ms dense. The dense case retained 100 of 512 matches.
+
+## Compiled pack budgets
+
+On Apple Silicon M4 Pro, Rust 1.100.1, the [calibration example](../crates/llm-guard-core/examples/measure_packs.rs) reported the following built-in automaton heap bytes in two local runs. The bundled v1 pack used 156,950 bytes. Reproduce with `cargo run --locked -p llm-guard-core --example measure_packs`. The timing printed by this debug command is a local diagnostic.
+
+| Rule count | Literal keywords | Case-insensitive regexes |
+| ---: | ---: | ---: |
+| 10 | 1,040 | 214,840 |
+| 100 | 3,068 | 2,148,400 |
+| 1,000 | 23,456 | 21,484,000 |
+
+The regex fixture uses 21,484 bytes per rule. The 1 MiB single-regex allowance permits larger expressions, and the 32 MiB total leaves roughly 12 MiB above this 1,000-rule workload. Recheck with representative packs before changing the default importer. The keyword source ceiling bounds trie growth before construction. NFA, one-pass and DFA limits interrupt regex expansion during construction. The aggregate check uses the engines’ memory estimates before accepting each matcher.
+
+`CompiledScanner::matcher_bytes()` excludes allocator overhead, temporary compilation buffers, caller-owned detectors and per-search working memory. It does not bound process RSS. Search caches have a separate lazy DFA capacity of 256 KiB per regex. Keep the [source limits](RULE_AUTHORING.md#resource-limits-for-source-builds) and dense-scan measurements under review together.

@@ -1,6 +1,7 @@
 use std::{borrow::Cow, collections::HashSet, fs, io::ErrorKind, path::PathBuf};
 
-use super::{RuleSourceError, ScanError};
+use super::{budget, RuleSourceError, ScanError};
+use std::io::Read;
 type Result<T> = std::result::Result<T, ScanError>;
 
 use super::{Rule, RuleKind};
@@ -45,8 +46,31 @@ impl FileRuleRepository {
             return Ok(Some(Cow::Borrowed(bundled)));
         };
         let path = dir.join(name);
-        match fs::read_to_string(&path) {
-            Ok(text) => Ok(Some(Cow::Owned(text))),
+        if fs::metadata(&path).is_ok_and(|meta| !meta.is_file()) {
+            return Err(RuleSourceError::Read {
+                file: name,
+                kind: ErrorKind::InvalidInput,
+            }
+            .into());
+        }
+        match fs::File::open(&path) {
+            Ok(file) => {
+                let mut bytes = Vec::new();
+                file.take(budget::FILE_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| RuleSourceError::Read {
+                        file: name,
+                        kind: e.kind(),
+                    })?;
+                if bytes.len() > budget::FILE_BYTES {
+                    return Err(ScanError::Resource("rule file bytes"));
+                }
+                let text = String::from_utf8(bytes).map_err(|_| RuleSourceError::Read {
+                    file: name,
+                    kind: ErrorKind::InvalidData,
+                })?;
+                Ok(Some(Cow::Owned(text)))
+            }
             // A custom pack can contain just one of the two files.
             Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
             Err(err) => Err(RuleSourceError::Read {
@@ -70,6 +94,9 @@ impl FileRuleRepository {
             let trimmed = line.trim();
             if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
+            }
+            if seen.len() >= budget::RULES {
+                return Err(ScanError::Resource("rule count"));
             }
             let parts: Vec<_> = trimmed.splitn(4, '|').map(str::trim).collect();
             if parts.len() != 4 {
@@ -99,6 +126,9 @@ impl FileRuleRepository {
         };
         let items: Vec<JsonRule> =
             serde_json::from_str(&raw).map_err(|e| RuleSourceError::Json(e.line()))?;
+        if seen.len() + items.len() > budget::RULES {
+            return Err(ScanError::Resource("rule count"));
+        }
         for item in items {
             super::RuleId::new(item.id.clone())?;
             if !seen.insert(item.id.clone()) {
@@ -127,6 +157,7 @@ impl FileRuleRepository {
         if rules.is_empty() {
             return Err(RuleSourceError::Empty.into());
         }
+        budget::check_rules(&rules)?;
         Ok(rules)
     }
 }

@@ -126,3 +126,9 @@ Omit `file` for the embedded v1 pack. To add a local layer, set `file` relative 
 Layers have unique pack IDs. New rules append in source order. To replace a rule, include the full new entry and list its ID in that layer’s `overrides` array. The earlier position remains stable for ties. Finally apply the manifest’s top-level `disable` array of active rule IDs. Unused overrides, duplicate actions, unknown IDs, inconsistent keyword case and an empty active set fail before input. Use either a manifest or `--rules-dir` on a scan. Tail mode compiles once.
 
 For Rust use `EffectivePack::compose` and `ScannerBuilder::build_composed`. Explicit v1 JSON reports include `pack.sources` in order, replaced IDs as [pack ID, rule ID] pairs in `overrides`, final `disabled` IDs and a SHA-256 of compact JSON [1, ordered final entries]. The digest includes disabled entries. Detector bindings and scoring are separate from rule identity. Legacy scans omit the pack field.
+
+## Resource limits for source builds
+
+Before parsing, each local pack and each legacy file is read through a 5 MiB ceiling. A CLI manifest has a 256 KiB ceiling and shares 5 MiB with all referenced files. The engine independently limits a composition to 16 layers, 5 MiB of input packs and 1,000 entries before overrides or disables. Padding counts. Each pattern is at most 4,096 bytes. The enabled rules sent to the compiler have a 5 MiB combined ID, pattern and description allowance and at most 256 KiB of keyword literals.
+
+The compiler uses a contiguous keyword NFA and bounds regex automata individually at 1 MiB. It charges reported matcher heap bytes against 32 MiB for the full scanner. A failed build never publishes a partial rule set. A failed reload preserves the previous scanner. See [measurements and scope](PERFORMANCE.md#compiled-pack-budgets).
