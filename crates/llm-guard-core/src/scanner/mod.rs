@@ -5,7 +5,9 @@ use thiserror::Error;
 
 pub mod default_scanner;
 mod domain;
+mod error;
 pub use domain::*;
+pub use error::*;
 /// Byte span within the scanned text `(start, end)` where `start <= end`.
 pub mod file_repository;
 

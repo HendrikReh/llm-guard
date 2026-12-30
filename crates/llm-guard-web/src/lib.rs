@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 use std::sync::Arc;
 
 use llm_guard_core::{render_report, DefaultScanner, FileRuleRepository, OutputFormat, Scanner};

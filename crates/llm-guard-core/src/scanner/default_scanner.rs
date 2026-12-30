@@ -5,8 +5,8 @@ use anyhow::{Context, Result};
 use regex::Regex;
 
 use super::{
-    FamilyContribution, Finding, RiskConfig, Rule, RuleKind, RuleRepository, ScanReport, Scanner,
-    ScoreBreakdown, Span,
+    FamilyContribution, Finding, RiskConfig, Rule, RuleKind, RuleRepository, RuleSourceError,
+    ScanError, ScanReport, Scanner, ScoreBreakdown, Span,
 };
 #[cfg(test)]
 use super::{RiskBand, RiskThresholds};
@@ -42,24 +42,39 @@ impl<R: RuleRepository> DefaultScanner<R> {
 
     /// Validate and freeze a snapshot of the rules, e.g. before tailing a log.
     /// Without this call, scans keep consulting the repository for updates.
-    pub async fn prepare(mut self) -> Result<Self> {
+    pub async fn prepare(mut self) -> Result<Self, ScanError> {
         self.prepared = Some(self.compile_rules().await?);
         Ok(self)
     }
 
-    async fn compile_rules(&self) -> Result<CompiledRules> {
+    async fn compile_rules(&self) -> Result<CompiledRules, ScanError> {
         self.config.validate()?;
-        let rules = self.rule_repo.load_rules().await?;
-        for rule in &rules {
+        let rules = self.rule_repo.load_rules().await.map_err(|e| {
+            e.downcast::<ScanError>()
+                .unwrap_or_else(|_| RuleSourceError::Unavailable.into())
+        })?;
+        Self::compile(&rules)
+    }
+    fn compile(rules: &[Rule]) -> Result<CompiledRules, ScanError> {
+        if rules.is_empty() {
+            return Err(RuleSourceError::Empty.into());
+        }
+        let mut ids = std::collections::HashSet::new();
+        for rule in rules {
             rule.validate()?;
+            if !ids.insert(&rule.id) {
+                return Err(RuleSourceError::Duplicate(rule.id.clone()).into());
+            }
         }
         Ok(CompiledRules {
-            keywords: Self::compile_keyword_automaton(&rules)?,
-            patterns: Self::compile_regex_rules(&rules)?,
+            keywords: Self::compile_keyword_automaton(rules)?,
+            patterns: Self::compile_regex_rules(rules)?,
         })
     }
 
-    fn compile_keyword_automaton(rules: &[Rule]) -> Result<Option<(AhoCorasick, Vec<Rule>)>> {
+    fn compile_keyword_automaton(
+        rules: &[Rule],
+    ) -> Result<Option<(AhoCorasick, Vec<Rule>)>, ScanError> {
         let keyword_rules: Vec<_> = rules
             .iter()
             .filter(|rule| matches!(rule.kind, RuleKind::Keyword))
@@ -72,19 +87,18 @@ impl<R: RuleRepository> DefaultScanner<R> {
             .iter()
             .map(|rule| rule.pattern.clone())
             .collect();
-        let automaton =
-            AhoCorasick::new(patterns).context("failed to build keyword automaton from rules")?;
+        let automaton = AhoCorasick::new(patterns).map_err(|_| ScanError::Keywords)?;
         Ok(Some((automaton, keyword_rules)))
     }
 
-    fn compile_regex_rules(rules: &[Rule]) -> Result<Vec<(Regex, Rule)>> {
+    fn compile_regex_rules(rules: &[Rule]) -> Result<Vec<(Regex, Rule)>, ScanError> {
         let mut compiled = Vec::new();
         for rule in rules
             .iter()
             .filter(|rule| matches!(rule.kind, RuleKind::Regex))
         {
-            let regex = Regex::new(&rule.pattern)
-                .with_context(|| format!("invalid regex pattern for rule {}", rule.id))?;
+            let regex =
+                Regex::new(&rule.pattern).map_err(|_| ScanError::Compilation(rule.id.clone()))?;
             compiled.push((regex, rule.clone()));
         }
         Ok(compiled)

@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #[cfg(not(target_arch = "wasm32"))]
 pub mod llm;
 mod privacy;
@@ -11,6 +12,6 @@ pub use scanner::{
     default_scanner::DefaultScanner, file_repository::FileRuleRepository, ByteSpan,
     FamilyContribution, Finding, FindingLimit, FindingValidationError, InputLimit, InvalidValue,
     LlmVerdict, RiskBand, RiskConfig, RiskThresholds, Rule, RuleFamily, RuleId, RuleKind,
-    RuleRepository, RuleValidationError, ScanReport, Scanner, Score, ScoreBreakdown, Span,
-    VerdictProvider, Weight,
+    RuleRepository, RuleSourceError, RuleValidationError, ScanError, ScanReport, Scanner, Score,
+    ScoreBreakdown, Span, VerdictProvider, Weight,
 };

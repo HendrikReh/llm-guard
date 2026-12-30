@@ -1,6 +1,7 @@
 use std::{borrow::Cow, collections::HashSet, fs, io::ErrorKind, path::PathBuf};
 
-use anyhow::{Context, Result};
+use super::{RuleSourceError, ScanError};
+type Result<T> = std::result::Result<T, ScanError>;
 
 use super::{Rule, RuleKind, RuleRepository};
 use once_cell::sync::OnceCell;
@@ -35,7 +36,11 @@ impl FileRuleRepository {
         )
     }
 
-    fn read_pack(&self, name: &str, bundled: &'static str) -> Result<Option<Cow<'static, str>>> {
+    fn read_pack(
+        &self,
+        name: &'static str,
+        bundled: &'static str,
+    ) -> Result<Option<Cow<'static, str>>> {
         let Some(dir) = &self.base_path else {
             return Ok(Some(Cow::Borrowed(bundled)));
         };
@@ -44,7 +49,11 @@ impl FileRuleRepository {
             Ok(text) => Ok(Some(Cow::Owned(text))),
             // A custom pack can contain just one of the two files.
             Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(err).with_context(|| format!("failed to read {}", path.display())),
+            Err(err) => Err(RuleSourceError::Read {
+                file: name,
+                kind: err.kind(),
+            }
+            .into()),
         }
     }
 
@@ -64,23 +73,15 @@ impl FileRuleRepository {
             }
             let parts: Vec<_> = trimmed.splitn(4, '|').map(str::trim).collect();
             if parts.len() != 4 {
-                return Err(anyhow::anyhow!(
-                    "invalid keyword rule format at keywords.txt:{} (expected id|weight|description|pattern)",
-                    idx + 1
-                ));
+                return Err(RuleSourceError::Keyword(idx + 1).into());
             }
-            let id = parts[0].to_string();
+            let id = super::RuleId::new(parts[0].to_owned())?.into_inner();
             if !seen.insert(id.clone()) {
-                return Err(anyhow::anyhow!("duplicate rule id `{id}`"));
+                return Err(RuleSourceError::Duplicate(id).into());
             }
-            let weight: f32 = parts[1].parse().with_context(|| {
-                format!(
-                    "invalid weight `{}` for rule `{}` at keywords.txt:{}",
-                    parts[1],
-                    id,
-                    idx + 1
-                )
-            })?;
+            let weight: f32 = parts[1]
+                .parse()
+                .map_err(|_| RuleSourceError::Weight(idx + 1))?;
             let rule = Rule::new(id, parts[2], RuleKind::Keyword, parts[3], weight, None)?;
             rules.push(rule);
         }
@@ -97,10 +98,11 @@ impl FileRuleRepository {
             return Ok(rules);
         };
         let items: Vec<JsonRule> =
-            serde_json::from_str(&raw).context("invalid JSON structure in patterns.json")?;
+            serde_json::from_str(&raw).map_err(|e| RuleSourceError::Json(e.line()))?;
         for item in items {
+            super::RuleId::new(item.id.clone())?;
             if !seen.insert(item.id.clone()) {
-                return Err(anyhow::anyhow!("duplicate rule id `{}`", item.id));
+                return Err(RuleSourceError::Duplicate(item.id).into());
             }
             let rule = Rule::new(
                 item.id,
@@ -114,27 +116,26 @@ impl FileRuleRepository {
         }
         Ok(rules)
     }
-}
-
-#[async_trait::async_trait]
-impl RuleRepository for FileRuleRepository {
-    async fn load_rules(&self) -> Result<Vec<Rule>> {
+    /// Load and validate this repository snapshot.
+    pub fn load(&self) -> Result<Vec<Rule>> {
         let rules = self.cache.get_or_try_init(|| {
             let mut seen = HashSet::new();
             let mut rules = self.load_keywords(&mut seen)?;
             rules.extend(self.load_patterns(&mut seen)?);
             if rules.is_empty() {
-                anyhow::bail!(
-                    "no rules in {}: supply keywords.txt or patterns.json",
-                    self.source_label()
-                );
+                return Err(RuleSourceError::Empty.into());
             }
-            Ok::<_, anyhow::Error>(rules)
+            Ok::<_, ScanError>(rules)
         })?;
         Ok(rules.clone())
     }
-
-    async fn get_rule(&self, rule_id: &str) -> Result<Option<Rule>> {
+}
+#[async_trait::async_trait]
+impl RuleRepository for FileRuleRepository {
+    async fn load_rules(&self) -> anyhow::Result<Vec<Rule>> {
+        Ok(self.load()?)
+    }
+    async fn get_rule(&self, rule_id: &str) -> anyhow::Result<Option<Rule>> {
         let rules = self.load_rules().await?;
         Ok(rules.into_iter().find(|rule| rule.id == rule_id))
     }
