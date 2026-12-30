@@ -161,8 +161,21 @@ impl CompiledScanner {
             );
         }
         report.pack = self.identity.clone();
+        report.provenance = Some(super::LegacyProvenance {
+            rules_sha256: self.rules_sha256().to_owned(),
+            config: self.config.clone(),
+            custom_score: self.scoring.is_some(),
+            custom_detectors: !self.compiled.custom.is_empty(),
+        });
         Ok(report)
     }
+    /// Content identity of the effective pack or ordered typed legacy rules.
+    pub fn rules_sha256(&self) -> &str {
+        self.identity
+            .as_ref()
+            .map_or(&self.compiled.legacy_digest, |pack| &pack.sha256)
+    }
+
     /// Read a fresh snapshot, keeping this scanner usable if compilation fails.
     pub fn reload(
         &mut self,
@@ -184,6 +197,7 @@ struct CompiledRules {
     keywords: Option<AhoCorasick>,
     patterns: Vec<(Regex, usize)>,
     matcher_bytes: usize,
+    legacy_digest: String,
     v2_weights: std::sync::OnceLock<Vec<u16>>,
 }
 
@@ -212,6 +226,17 @@ impl CompiledRules {
                 return Err(ScanError::Detector);
             }
         }
+        // Hash repository order before rearranging rules for matcher compilation.
+        // V1 packs already carry the full effective identity including disabled entries.
+        let legacy_digest = if pack.is_none() {
+            use sha2::{Digest, Sha256};
+            let mut hash = Sha256::new();
+            serde_json::to_writer(&mut hash, rules)
+                .map_err(|_| ScanError::Resource("rules identity"))?;
+            format!("{:x}", hash.finalize())
+        } else {
+            String::new()
+        };
         let mut rules = rules.to_vec();
         rules.sort_by_key(|r| bound.contains(&r.id) || r.kind == RuleKind::Regex);
         let prefix =
@@ -262,6 +287,7 @@ impl CompiledRules {
             keywords,
             patterns,
             matcher_bytes,
+            legacy_digest,
             v2_weights: Default::default(),
         })
     }

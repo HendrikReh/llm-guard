@@ -65,7 +65,11 @@ fn pinned_relative_file_and_embedded_pack_are_equivalent() {
         .assert()
         .success();
     fs::write(&file, input.replace("api key", "replaced")).unwrap();
-    scan().assert().code(1).stdout("");
+    let result = scan().assert().code(1);
+    let error: Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+    assert_eq!(error["reason"], "rules");
+    assert_eq!(error["status"], "failed");
+    assert!(error.get("risk_band").is_none());
     plan["schema_version"] = json!(2);
     fs::write(&manifest, plan.to_string()).unwrap();
     scan().assert().code(1);

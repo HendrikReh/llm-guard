@@ -57,7 +57,7 @@ Local scans count and score every match. They retain the first 100 by descending
 | `findings_truncated` | True if the retention limit dropped individual rows |
 | `disclosed_findings` | Rows emitted under the local disclosure setting |
 
-For example, a dense scan can be `complete` with 125,000 matches, 100 retained rows and zero disclosed rows. A truncated list still has the full score. A scanner failure produces `status: incomplete` with a reason and no score, band or partial totals. Treat that as an operational failure (exit 1). Invalid configuration, rule compilation or input rejection can still fail before a record exists.
+For example, a dense scan can be `complete` with 125,000 matches, 100 retained rows and zero disclosed rows. A truncated list still has the full score. A scanner failure produces `status: incomplete` with a reason and no score, band or partial totals. Treat that as an operational failure (exit 1). Configuration and rule failures produce `failed` records. Oversized or invalid UTF-8 input produces `rejected`.
 
 Rust callers can set the limit with `CompiledScanner::builder().with_finding_limit(FindingLimit::new(25)?).from_repository(&repo)?`. A limit of zero preserves the score and family counts without retaining excerpts. Inspect `report.total_findings()`, `report.retained_findings()` and `report.findings_truncated()` to distinguish an empty list from a clean scan.
 
@@ -73,7 +73,7 @@ llm-guard-cli scan --json --disclosure minimal --file examples/chat.txt
 llm-guard-cli scan --json --disclosure masked --file examples/chat.txt
 ```
 
-The default `standard` includes finding metadata, family contributions, the breakdown and any model verdict. It omits local excerpts. `minimal` keeps the status, score, band and counts only. `masked` adds filtered excerpts to standard output. Use `--disclosure` with `--json`, including in tail mode. Human reports and v0.10.0 JSON include masked excerpts. A model can repeat prompt text in its verdict. These settings affect only local output. [Provider sharing settings](SECURITY.md) control what leaves the machine.
+The default `standard` includes finding metadata, family contributions, the breakdown and any model verdict. It omits local excerpts. `minimal` keeps the status, identities, policy, score, band and counts. It omits finding rows, verdict text and breakdowns. `masked` adds filtered excerpts to standard output. Use `--disclosure` with `--json`, including in tail mode. Human reports and v0.10.0 JSON include masked excerpts. A model can repeat prompt text in its verdict. These settings affect only local output. [Provider sharing settings](SECURITY.md) control what leaves the machine.
 
 ### Input limit
 
@@ -100,7 +100,7 @@ max_input_bytes = 2000000
 llm-guard-cli scan --file examples/chat.txt --tail --json
 ```
 
-The scanner checks the whole file every two seconds and skips unchanged content. The first nonempty snapshot produces a report. A change to an empty file after that also produces a report. Each JSON report occupies one line. The source CLI flushes each changed snapshot before updating the last successful exit code. Ignore a partial final line or failed write. Human reports include a file banner. Ctrl+C returns the most recent exit code, or zero if no scan ran.
+The scanner checks the whole file every two seconds and skips unchanged content. The first nonempty snapshot produces a report. A change to an empty file after that also produces a report. Each JSON report occupies one line. The source CLI flushes each changed snapshot before updating the last successful exit code. Ignore a partial final line or failed write. Human reports include a file banner. In source builds Ctrl+C between completed snapshots returns the last exit code. Interrupting a pending snapshot or stopping before the first result emits `cancelled` and exits 1. A failed required review emits one failed record and stops tail immediately. In v0.10.0 Ctrl+C before the first result returns zero.
 
 The byte limit applies to the whole file on every poll. Restart the scanner to reload a custom rule pack. With a live model, each changed snapshot can incur another request.
 
@@ -117,14 +117,50 @@ A single `scan --json` writes one formatted JSON object to stdout. Diagnostics g
 | `breakdown` | Totals, length factor and family breakdown |
 | `llm_verdict` | `null` or a model response with `label`, `rationale` and `mitigation` |
 
-The default bands are low below 25 (exit 0), medium from 25 to below 60 (exit 2), and high from 60 (exit 3). Runtime errors exit with 1. Invalid arguments can exit with 2 before producing a report.
+### Scan report v1 in source builds
 
-This shell example requires `jq` and handles nonzero scan results even with `set -e`. Keep any reports containing prompt excerpts private.
+Use the [JSON Schema](../schemas/scan-report-v1.schema.json) for each scan document and each complete tail line. The contract covers `scan --json`. Other commands such as `list-rules` and `config show` keep their own shapes. See [single-scan fixtures](../crates/llm-guard-cli/tests/fixtures/v1/scan.json) and [tail fixtures](../crates/llm-guard-cli/tests/fixtures/v1/tail.jsonl). The tail fixtures combine a high-to-empty session and a separate cancelled session.
+
+| Exit | Top-level status | Meaning |
+| ---: | --- | --- |
+| 0 | `complete` | Low, below 25 with the default policy |
+| 2 | `complete` | Medium, from 25 to below 60 |
+| 3 | `complete` | High, at least 60 |
+| 1 | `rejected` | `input_limit` or `invalid_utf8` |
+| 1 | `incomplete` | `detector`, `resource_limit` or `scan_error`. Discard partial evidence. |
+| 1 | `failed` | `configuration`, `rules`, `input_io` or `required_verdict` |
+| 1 | `cancelled` | Interrupted operation |
+| 64 | No document | Invalid syntax, missing arguments or conflicting options |
+
+Help and version requests exit zero without a scan. A failed output stream can leave missing or partial bytes. Never accept them as a completed scan. On a single scan check that `schema_version` is 1, `status` is `complete` and `exit_code` agrees with both the band and process exit. In tail mode check the per-record exit. A stopped stream has only one process exit.
+
+Every record identifies the core crate in `engine_version` and the selected `disclosure` and `review` modes. A completed local result identifies the scoring algorithm, thresholds in `policy` and the effective rules in `rules_sha256`. The CLI uses `legacy-v1`. See [replay details](MIGRATION.md#streaming-json-in-source-builds) for rule identity and the opt-in Rust candidate.
+
+### Review outcomes
+
+| `provider_status` | Interpretation |
+| --- | --- |
+| `not_requested` | Local scan with `review: off` |
+| `not_run` | The operation stopped before review |
+| `offline` | The explicit offline adapter produced a placeholder |
+| `available` | The selected provider returned a validated verdict |
+| `unavailable` | Credential lookup, client construction, transport or verdict validation failed |
+| `cancelled` | The operation was interrupted. A request may already have left the machine. |
+
+Use `--with-llm` for optional review. Provider failure leaves the local band and exit unchanged. Use `--require-llm --provider NAME` to require a live verdict. This requests review itself and takes precedence if both flags are present. A missing explicit name is a syntax error even when a default is configured. Verify the selected profile, effective endpoint and sharing settings before running either command. Invalid selections or conflicting credential bindings fail before scanning.
+
+An unavailable or offline required verdict produces `status: failed`, `reason: required_verdict` and exit 1. Only the nested `local` object has a score and band. A returned model label never changes the heuristic score. For an offline rehearsal, `llm-guard-cli scan --json --require-llm --provider noop --file examples/prompt_safe.txt` returns this failure without a network request.
+
+The released v0.10.0 CLI has no report version and can exit 2 on invalid syntax.
+
+This source-build example requires `jq` and handles nonzero scan results even with `set -e`. Keep any reports containing prompt excerpts private.
 
 ```sh
 scan_status=0
 report=$(llm-guard-cli scan --file examples/chat.txt --json) || scan_status=$?
-band=$(printf '%s\n' "$report" | jq -er 'select((.status // "complete") == "complete") | .risk_band') || exit 1
+band=$(printf '%s\n' "$report" | jq -er --argjson code "$scan_status" '
+  select(.schema_version == 1 and .status == "complete" and .exit_code == $code)
+  | .risk_band') || exit 1
 case "$scan_status/$band" in
   0/low)    echo "Low score" ;;
   2/medium) echo "Review the prompt" ; exit 2 ;;
@@ -135,7 +171,7 @@ esac
 
 ## Optional providers
 
-For a strictly local scan, omit `--with-llm`. In the current source, `noop` is reserved case-insensitively and ignores credentials. **Released v0.10.0** can redirect that name through a profile. Check your selected file and working directory before running its examples.
+For a strictly local scan, omit both review flags. In the current source, `noop` is reserved case-insensitively and ignores credentials. **Released v0.10.0** can redirect that name through a profile. Check your selected file and working directory before running its examples.
 
 Source builds of Inspector and the CLI share `~/Library/Application Support/llm-guard/llm_providers.yaml` on macOS. Project files require an explicit path. This replaces the user collection for the command. A missing, blank, malformed or empty explicit collection fails before any provider request. Plain local CLI scans do not load provider files.
 
@@ -174,7 +210,7 @@ llm-guard-cli --config examples/settings-v1.toml scan --with-llm --provider noop
 
 Validation checks structure, selected settings and credential bindings without reading credentials or contacting a provider. With no selection, both config commands inspect all saved profiles. Show emits JSON with a source for each setting. Only the endpoint origin and credential mechanism are displayed. Model, deployment, project, workspace and API version values are masked. A null model leaves selection to the adapter.
 
-Selection uses `--provider`, then `LLM_GUARD_PROVIDER`, explicit `--config` (`llm.provider`), explicit `--providers-config` (`default_provider`), user config.toml and finally the user profile default. Only `--with-llm` requests a verdict, and it requires a selection. Environment values override file options and command flags override both. A provider-specific general setting applies only to its matching name. Explicit profile collections replace the user profiles. The general file may specify a credential reference with a provider instead of loading a profile collection. Conflicting references fail. Profile credentials stay bound to the configured or default endpoint. Private HTTP approval stays bound to its exact destination. Changes to either destination fail before lookup.
+Selection uses `--provider`, then `LLM_GUARD_PROVIDER`, explicit `--config` (`llm.provider`), explicit `--providers-config` (`default_provider`), user config.toml and finally the user profile default. The optional `--with-llm` flag requires a selection. The required `--require-llm` flag also requires an explicit `--provider`. Environment values override file options and command flags override both. A provider-specific general setting applies only to its matching name. Explicit profile collections replace the user profiles. The general file may specify a credential reference with a provider instead of loading a profile collection. Conflicting references fail. Profile credentials stay bound to the configured or default endpoint. Private HTTP approval stays bound to its exact destination. Changes to either destination fail before lookup.
 
 | Environment variable | CLI option or use |
 | --- | --- |
@@ -192,7 +228,7 @@ Source builds require HTTPS for remote providers. Loopback HTTP works without an
 
 All provider requests reject redirects and limit responses to 1 MiB, including chunked replies. Each attempt defaults to 30 seconds. Only connection failures, timeouts before a response, HTTP 429 and server errors can trigger retries. Set `max_retries: 0` for operations with side effects. An optional review failure leaves the local report available.
 
-For automation use `api_key_env` with the name of a provider-specific environment variable. For local interactive use set `keychain_account` to an existing [Keychain account](INSPECTOR.md#credentials-and-private-data). Choose only one source. Even `health --dry-run` can ask for Keychain access. A local scan without `--with-llm` and the offline provider skip lookups. The following example uses service `llm-guard:https://api.openai.com/v1` and account `work`.
+For automation use `api_key_env` with the name of a provider-specific environment variable. For local interactive use set `keychain_account` to an existing [Keychain account](INSPECTOR.md#credentials-and-private-data). Choose only one source. Even `health --dry-run` can ask for Keychain access. Scans without review and the offline provider skip lookups. The following example uses service `llm-guard:https://api.openai.com/v1` and account `work`.
 
 ```yaml
 providers:
@@ -211,6 +247,6 @@ Set `include_scan_details: false` to omit the score, risk band and findings from
 
 ### Troubleshooting
 
-- In source builds an invalid provider verdict produces a warning and a null verdict. Only `safe`, `suspicious` and `malicious` are accepted from a model. Older releases can show `unknown` for empty or unparseable content. If a live call fails, the CLI warns on stderr and returns the local scan with a null verdict. Malformed YAML fails before scanning. A missing or blank file, including an explicit `--providers-config` path, silently selects defaults in v0.10.0. Verify the file, destination and sharing settings before enabling a live verdict. A successful dry run alone cannot verify the intended file was loaded. Verify your provider, endpoint and model.
+- In source builds invalid verdicts follow the [review outcome](#review-outcomes) contract. Only `safe`, `suspicious` and `malicious` are accepted from a model. Older releases can show `unknown` for empty or unparseable content. If an optional live call fails, the CLI warns on stderr and returns the local scan with a null verdict in standard or masked output. Malformed YAML fails before scanning. A missing or blank file, including an explicit `--providers-config` path, silently selects defaults in v0.10.0. Verify the file, destination and sharing settings before enabling a live verdict. A successful dry run alone cannot verify the intended file was loaded. Verify your provider, endpoint and model.
 - Source builds use `--debug` to log scan metadata and health check details to stderr. The CLI filters third-party tracing even with `RUST_LOG=trace`. The released v0.10.0 debug mode can print raw model responses. Use synthetic inputs for troubleshooting. See [data handling](SECURITY.md).
-- For a local-only scan, omit `--with-llm`. To list the compiled rules, use `llm-guard-cli list-rules`.
+- For a local-only scan, omit both review flags. To list the compiled rules, use `llm-guard-cli list-rules`.

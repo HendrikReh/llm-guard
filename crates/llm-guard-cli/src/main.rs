@@ -4,14 +4,14 @@ use std::process;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 mod configuration;
 use configuration::Config;
 mod migration;
 mod packs;
 use llm_guard_core::{
     render_report, CompiledScanner, Disclosure, FileRuleRepository, JsonFormat, OutputFormat,
-    RiskBand, RiskThresholds, RuleKind, ScanReport, ScoreBreakdown,
+    ReportFailure, ReviewMode, RiskThresholds, RuleKind, ScanReport, ScoreBreakdown,
 };
 
 use llm_guard_providers::ReviewService;
@@ -88,11 +88,14 @@ enum Commands {
         #[arg(long, requires = "json", value_enum)]
         disclosure: Option<JsonDisclosure>,
         /// Tail the specified file for changes (requires --file).
-        #[arg(long)]
+        #[arg(long, requires = "file")]
         tail: bool,
         /// Send a prompt excerpt and finding metadata to an optional LLM provider.
         #[arg(long = "with-llm")]
         with_llm: bool,
+        /// Request a live verdict from an explicit --provider. Exit 1 if unavailable.
+        #[arg(long, requires = "provider")]
+        require_llm: bool,
         #[command(flatten)]
         overrides: ScanOverrides,
     },
@@ -146,13 +149,46 @@ impl From<JsonDisclosure> for Disclosure {
     }
 }
 
-struct ScanInputOptions<'a> {
-    file: Option<&'a Path>,
-    json: Option<Disclosure>,
-    tail: bool,
-    with_llm: bool,
-    overrides: ScanOverrides,
-    max_input_bytes: usize,
+// Only errors raised before a scan record is attempted carry this marker.
+// Never append a second JSON object after a broken pipe or failed flush.
+#[derive(Debug)]
+struct BeforeReport(ReportFailure);
+impl std::fmt::Display for BeforeReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.0 {
+            ReportFailure::Configuration => "invalid configuration",
+            ReportFailure::Rules => "rule loading failed",
+            ReportFailure::InputLimit => "input exceeds configured limit",
+            ReportFailure::InvalidUtf8 => "input contains invalid UTF-8",
+            ReportFailure::Cancelled => "scan cancelled",
+            _ => "input read failed",
+        })
+    }
+}
+
+struct Review {
+    mode: ReviewMode,
+    client: Option<ReviewService>,
+}
+
+impl Review {
+    fn resolve(config: &Config, args: &ScanOverrides, mode: ReviewMode) -> Result<Option<Self>> {
+        if mode == ReviewMode::Off {
+            return Ok(None);
+        }
+        let target = config
+            .targets(args, false)?
+            .pop()
+            .context("select a provider with --provider, LLM_GUARD_PROVIDER or default_provider")?;
+        // Invalid selections and endpoint conflicts fail above, before reading
+        // input. Credential lookup or client failure leaves local scoring usable.
+        let client = target
+            .profile
+            .settings()
+            .and_then(|settings| ReviewService::new(&settings))
+            .ok();
+        Ok(Some(Self { mode, client }))
+    }
 }
 
 /// Default maximum input size in bytes.
@@ -210,7 +246,7 @@ mod tail_tests {
                     tail.poll(&scanner, &log_path, mode, None, DEFAULT_MAX_INPUT_BYTES, &mut line).await.unwrap();
                     prop_assert_eq!(!line.is_empty(), changed);
                     let report = scanner.scan(&sample).unwrap();
-                    prop_assert_eq!(tail.last_code, exit_code_for_band(report.risk_band));
+                    prop_assert_eq!(tail.last_code, ReviewMode::Off.exit_code(&report));
                     if changed && json {
                         let line = std::str::from_utf8(&line).unwrap();
                         prop_assert_eq!(line.lines().count(), 1);
@@ -267,6 +303,17 @@ mod tail_tests {
                 let line = std::str::from_utf8(&line).unwrap();
                 let mut report: serde_json::Value = serde_json::from_str(expected).unwrap();
                 let n = report["findings"].as_array().unwrap().len();
+                let versioned = serde_json::json!({
+                    "schema_version":1,"engine_version":env!("CARGO_PKG_VERSION"),
+                    "exit_code":code,"review":"off","provider_status":"not_requested",
+                    "rules_sha256":scanner.rules_sha256(),"custom_detectors":false,"disclosure":"masked",
+                    "scoring":"legacy-v1","policy":llm_guard_core::RiskThresholds::default(),
+                    "scoring_config":llm_guard_core::RiskConfig::default()
+                });
+                report
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(versioned.as_object().unwrap().clone());
                 report["status"] = "complete".into();
                 report["findings_truncated"] = false.into();
                 for key in ["total_findings", "retained_findings", "disclosed_findings"] {
@@ -311,7 +358,9 @@ mod tail_tests {
         let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(
             record,
-            serde_json::json!({"status":"incomplete","reason":"resource_limit"})
+            serde_json::json!({"status":"incomplete","reason":"resource_limit",
+                "schema_version":1,"engine_version":env!("CARGO_PKG_VERSION"),"exit_code":1,
+                "disclosure":"standard","review":"off","provider_status":"not_requested"})
         );
     }
 
@@ -333,6 +382,7 @@ mod tail_tests {
         let mut state = TailState {
             last_snapshot: "old".into(),
             last_code: 3,
+            emitted: true,
         };
         let mode = Some(Disclosure::Standard);
         assert!(state
@@ -485,7 +535,14 @@ async fn main() {
 }
 
 async fn run() -> Result<i32> {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            let code = if error.use_stderr() { 64 } else { 0 };
+            error.print()?;
+            return Ok(code);
+        }
+    };
     init_tracing(cli.debug);
     let rules = match &cli.rules_dir {
         Some(dir) => FileRuleRepository::new(dir),
@@ -536,33 +593,64 @@ async fn run() -> Result<i32> {
             disclosure,
             tail,
             with_llm,
+            require_llm,
             overrides,
         } => {
-            // Clap resolves subcommand conflicts before propagating leading global flags.
+            // Leading global flags are propagated after subcommand conflict checks.
             if cli.rules_dir.is_some() && pack_manifest.is_some() {
-                bail!("choose either --rules-dir or --pack-manifest");
+                Cli::command()
+                    .error(
+                        clap::error::ErrorKind::ArgumentConflict,
+                        "choose either --rules-dir or --pack-manifest",
+                    )
+                    .print()?;
+                return Ok(64);
             }
-            let config = load(with_llm)?;
-            let max_input_bytes = config.max_input_bytes;
-            let scanner = match pack_manifest {
-                Some(path) => packs::compile(&path)?,
-                None => CompiledScanner::builder()
-                    .from_repository(&rules)
-                    .with_context(|| format!("failed to compile {}", rules.source_label()))?,
+            let review_mode = if require_llm {
+                ReviewMode::Required
+            } else if with_llm {
+                ReviewMode::Optional
+            } else {
+                ReviewMode::Off
             };
-            scan_input(
-                scanner,
-                ScanInputOptions {
-                    file: file.as_deref(),
-                    json: json.then(|| disclosure.map(Disclosure::from).unwrap_or_default()),
+            let disclosure = json.then(|| disclosure.map(Disclosure::from).unwrap_or_default());
+            let mut out = std::io::BufWriter::new(std::io::stdout());
+            let result = async {
+                let config = load(review_mode != ReviewMode::Off)
+                    .context(BeforeReport(ReportFailure::Configuration))?;
+                let scanner = match pack_manifest {
+                    Some(path) => packs::compile(&path),
+                    None => CompiledScanner::builder()
+                        .from_repository(&rules)
+                        .with_context(|| format!("failed to compile {}", rules.source_label())),
+                }
+                .context(BeforeReport(ReportFailure::Rules))?;
+                let review = Review::resolve(&config, &overrides, review_mode)
+                    .context(BeforeReport(ReportFailure::Configuration))?;
+                scan_input(
+                    &scanner,
+                    file.as_deref(),
+                    disclosure,
                     tail,
-                    with_llm,
-                    overrides,
-                    max_input_bytes,
-                },
-                &config,
-            )
-            .await
+                    review.as_ref(),
+                    config.max_input_bytes,
+                    &mut out,
+                )
+                .await
+            }
+            .await;
+            if let (Err(error), Some(mode)) = (&result, disclosure) {
+                if let Some(stage) = error.downcast_ref::<BeforeReport>() {
+                    let format = if tail {
+                        JsonFormat::Line
+                    } else {
+                        JsonFormat::Pretty
+                    };
+                    format.write_failure(&mut out, stage.0, mode, review_mode)?;
+                    out.flush()?;
+                }
+            }
+            result
         }
         Commands::Health { provider, dry_run } => {
             run_health(&load(true)?, provider, !dry_run).await
@@ -578,24 +666,28 @@ where
     let mut chunk = [0u8; 8 * 1024];
 
     loop {
-        let read = reader.read(&mut chunk).await?;
+        let read = reader
+            .read(&mut chunk)
+            .await
+            .context(BeforeReport(ReportFailure::InputIo))?;
         if read == 0 {
             break;
         }
 
         let projected = buffer.len() + read;
         if projected > max_bytes {
-            bail!(
+            return Err(anyhow!(
                 "input exceeds {} bytes ({} bytes read)",
                 max_bytes,
                 projected
-            );
+            )
+            .context(BeforeReport(ReportFailure::InputLimit)));
         }
 
         buffer.extend_from_slice(&chunk[..read]);
     }
 
-    String::from_utf8(buffer).context("input contains invalid UTF-8")
+    String::from_utf8(buffer).context(BeforeReport(ReportFailure::InvalidUtf8))
 }
 
 fn list_rules(repo: FileRuleRepository, json: bool) -> Result<()> {
@@ -633,60 +725,46 @@ fn list_rules(repo: FileRuleRepository, json: bool) -> Result<()> {
 }
 
 async fn scan_input(
-    scanner: CompiledScanner,
-    options: ScanInputOptions<'_>,
-    config: &Config,
+    scanner: &CompiledScanner,
+    file: Option<&Path>,
+    json: Option<Disclosure>,
+    tail: bool,
+    review: Option<&Review>,
+    max_input_bytes: usize,
+    out: &mut impl Write,
 ) -> Result<i32> {
-    let ScanInputOptions {
-        file,
-        json,
-        tail,
-        with_llm,
-        overrides,
-        max_input_bytes,
-    } = options;
-
-    let llm_client: Option<ReviewService> = if with_llm {
-        let target = config
-            .targets(&overrides, false)?
-            .pop()
-            .context("select a provider with --provider, LLM_GUARD_PROVIDER or default_provider")?;
-        let settings = target.profile.settings()?;
-        let client = ReviewService::new(&settings)?;
-        Some(client)
-    } else {
-        None
-    };
-
-    let mut out = std::io::BufWriter::new(std::io::stdout());
+    let cancel = || anyhow!(BeforeReport(ReportFailure::Cancelled));
+    let interrupt = signal::ctrl_c();
+    tokio::pin!(interrupt);
     if tail {
-        let file = file.ok_or_else(|| anyhow!("--tail requires --file to specify a path"))?;
+        let file = file.context("--tail requires --file")?;
         let mut state = TailState::default();
         loop {
-            state
-                .poll(
-                    &scanner,
-                    file,
-                    json,
-                    llm_client.as_ref(),
-                    max_input_bytes,
-                    &mut out,
-                )
-                .await?;
+            tokio::select! {
+                result = state.poll(scanner, file, json, review, max_input_bytes, out) => result?,
+                signal = &mut interrupt => { signal?; return Err(cancel()); }
+            }
+            if state.last_code == 1 {
+                return Ok(1);
+            }
             tokio::select! {
                 _ = sleep(Duration::from_secs(2)) => {},
-                signal = signal::ctrl_c() => {
+                signal = &mut interrupt => {
                     signal?;
+                    if !state.emitted { return Err(cancel()); }
                     eprintln!("Stopping tail for {}", file.display());
                     return Ok(state.last_code);
                 }
             }
         }
     } else {
-        let text = read_input(file, max_input_bytes)
-            .await
-            .with_context(|| "failed to read input for scanning")?;
-        scan_and_write(&scanner, &text, json, llm_client.as_ref(), None, &mut out).await
+        tokio::select! {
+            result = async {
+                let text = read_input(file, max_input_bytes).await.context("failed to read input for scanning")?;
+                scan_and_write(scanner, &text, json, review, None, out).await
+            } => result,
+            signal = &mut interrupt => { signal?; Err(cancel()) }
+        }
     }
 }
 
@@ -694,18 +772,21 @@ async fn read_input(path: Option<&Path>, max_input_bytes: usize) -> Result<Strin
     if let Some(path) = path {
         let metadata = fs::metadata(path)
             .await
-            .with_context(|| format!("failed to stat input file {}", path.display()))?;
+            .with_context(|| format!("failed to stat input file {}", path.display()))
+            .context(BeforeReport(ReportFailure::InputIo))?;
         if metadata.len() > max_input_bytes as u64 {
-            bail!(
+            return Err(anyhow!(
                 "input file {} exceeds {} bytes ({} bytes on disk)",
                 path.display(),
                 max_input_bytes,
                 metadata.len()
-            );
+            )
+            .context(BeforeReport(ReportFailure::InputLimit)));
         }
         let mut file = fs::File::open(path)
             .await
-            .with_context(|| format!("failed to open input file {}", path.display()))?;
+            .with_context(|| format!("failed to open input file {}", path.display()))
+            .context(BeforeReport(ReportFailure::InputIo))?;
         read_stream_with_limit(&mut file, max_input_bytes)
             .await
             .with_context(|| format!("failed to read input file {}", path.display()))
@@ -721,7 +802,7 @@ async fn scan_and_write(
     scanner: &CompiledScanner,
     text: &str,
     json: Option<Disclosure>,
-    client: Option<&ReviewService>,
+    review: Option<&Review>,
     tail_path: Option<&Path>,
     out: &mut impl Write,
 ) -> Result<i32> {
@@ -731,25 +812,30 @@ async fn scan_and_write(
         JsonFormat::Pretty
     };
     let disclosure = json.unwrap_or(Disclosure::Masked);
+    let mode = review.map_or(ReviewMode::Off, |r| r.mode);
     let mut report = match scanner.scan_with_disclosure(text, disclosure) {
         Ok(report) => report,
         Err(error) => {
             if json.is_some() {
-                format.write_report(&mut *out, Err(&error), disclosure)?;
+                format.write_reviewed(&mut *out, Err(&error), disclosure, mode)?;
                 out.flush()?;
             }
             return Err(error.into());
         }
     };
-    if let Some(client) = client {
-        match client.review(text, &report).await {
-            Ok(verdict) => report.llm_verdict = Some(verdict),
-            // A provider error may contain request data. Keep it out of scan logs.
-            Err(_) => eprintln!("Warning: LLM verdict unavailable. Returning the local scan."),
+    if let Some(review) = review {
+        if let Some(client) = &review.client {
+            report.llm_verdict = client.review(text, &report).await.ok();
+        }
+        // Never echo provider errors, credential names or response bodies.
+        if mode.exit_code(&report) == 1 {
+            eprintln!("Error: required LLM verdict unavailable. Local assessment only.");
+        } else if report.llm_verdict.is_none() {
+            eprintln!("Warning: LLM verdict unavailable. Returning the local scan.");
         }
     }
     if json.is_some() {
-        format.write_report(&mut *out, Ok(&report), disclosure)?;
+        format.write_reviewed(&mut *out, Ok(&report), disclosure, mode)?;
     } else {
         if let Some(path) = tail_path {
             writeln!(out, "\n=== {} ===", path.display())?;
@@ -757,13 +843,14 @@ async fn scan_and_write(
         writeln!(out, "{}", render_report(&report, OutputFormat::Human)?)?;
     }
     out.flush()?;
-    Ok(exit_code_for_band(report.risk_band))
+    Ok(mode.exit_code(&report))
 }
 
 #[derive(Default)]
 struct TailState {
     last_snapshot: String,
     last_code: i32,
+    emitted: bool,
 }
 
 impl TailState {
@@ -772,7 +859,7 @@ impl TailState {
         scanner: &CompiledScanner,
         path: &Path,
         json: Option<Disclosure>,
-        client: Option<&ReviewService>,
+        review: Option<&Review>,
         max_input_bytes: usize,
         out: &mut impl Write,
     ) -> Result<()> {
@@ -780,17 +867,10 @@ impl TailState {
         if contents == self.last_snapshot {
             return Ok(());
         }
-        self.last_code = scan_and_write(scanner, &contents, json, client, Some(path), out).await?;
+        self.last_code = scan_and_write(scanner, &contents, json, review, Some(path), out).await?;
+        self.emitted = true;
         self.last_snapshot = contents;
         Ok(())
-    }
-}
-
-fn exit_code_for_band(band: RiskBand) -> i32 {
-    match band {
-        RiskBand::Low => 0,
-        RiskBand::Medium => 2,
-        RiskBand::High => 3,
     }
 }
 

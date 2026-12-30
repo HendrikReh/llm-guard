@@ -45,13 +45,19 @@ Resolve each setting from explicit flags, environment, an explicitly trusted fil
 
 ## Streaming JSON in source builds
 
-The source CLI and browser now omit finding excerpts by default. Allow an absent `excerpt` key or use `scan --json --disclosure masked` on the CLI. Accept the new [completeness and count fields](USAGE.md#finding-limits-in-source-builds). Only consume a fully parsed record with `status` equal to `complete` and a matching process exit for single scans. For tail mode, require a terminating newline and check each record separately. Pre-scan errors can still yield no JSON. The versioned schema and provider statuses remain planned.
+The source CLI and browser now omit finding excerpts by default. Allow an absent `excerpt` key or use `scan --json --disclosure masked` on the CLI. Accept the new [completeness and count fields](USAGE.md#finding-limits-in-source-builds). Only consume a fully parsed record with `status` equal to `complete` and a matching process exit for single scans. For tail mode, require a terminating newline and check each record separately. The [v1 producer schema](../schemas/scan-report-v1.schema.json) applies to successful scans and operational failures. Syntax errors exit 64 without JSON. A write error can leave incomplete output. Use the [exit and review tables](USAGE.md#scan-report-v1-in-source-builds) to handle each outcome.
 
 Rust callers can pass `scanner.scan_with_disclosure(text, mode).as_ref()` to `JsonFormat::Pretty.write_report`. For candidate scoring use `score_v2_with_disclosure` and `JsonFormat::Line.write_v2` with a `ScorePolicy`. Candidate counts use reconciled winners. The separate `suppressed_matches` count covers duplicate evidence. Both formats write one newline-terminated record. Flush the destination and check the scan result separately from the write result. The writer can withhold prepared excerpts but cannot reconstruct omitted ones. Keep `scan` and `render_report` together for legacy replay.
 
+The writer records `engine_version` from the core crate. For explicit packs, `rules_sha256` matches the effective pack digest. For legacy rules, it is the SHA-256 of compact JSON for the ordered, validated Rust rule slice before matcher compilation. Reordering those rules changes the digest even when scores match. The digest excludes custom detector code. Keep the extension revision separately when `custom_detectors` is true or `scoring` is `custom`.
+
+The legacy writer includes the actual threshold policy. Detailed reports add `scoring_config`. The candidate uses integer `score_hundredths` and thresholds in hundredths. These units follow the scoring identity. The report major is independent of the scoring and pack versions.
+
+Rust struct literals for `ScanReport` must migrate to `ScanReport::new` or `ScanReport::from_breakdown`. Scans carry private provenance from the compiled snapshot. Manual and deserialized legacy reports use `scoring: external` because they lack verified provenance. The Rust-internal serde representation remains separate from the machine report. Use `write_reviewed` with the actual `ReviewMode` and check `ReviewMode::exit_code` when integrating review. Use `write_failure` for typed pre-scan failures.
+
 ## Consumer changes
 
-Use minimal disclosure for score, band and counts. Standard adds rule IDs, weights, spans and breakdown. Masked adds explicitly requested filtered excerpts. Provider sharing has its own controls. Consumers must check the schema major version, status and exit before trusting a score. Ignore additive fields within compatible versions.
+Use minimal disclosure for identity, policy, score, band and counts. Standard adds rule IDs, weights, spans and breakdown. Masked adds explicitly requested filtered excerpts. Provider sharing has its own controls. Consumers must check the schema major version, status and exit before trusting a score. Ignore additive fields within compatible versions.
 
 | Condition | Target assessment | Local score |
 | --- | --- | --- |
@@ -62,11 +68,11 @@ Use minimal disclosure for score, band and counts. Standard adds rule IDs, weigh
 | Optional provider unavailable | complete with explicit warning | Authoritative |
 | Required provider unavailable | failed operation with provider status | Retain completed local result separately |
 
-Support the planned `--require-llm` mode only with an explicit trusted destination. Cancellation must be distinguishable from a completed low result. Tail remains snapshot-based and emits one JSON record per changed snapshot.
+The source flag `--require-llm` requests a live review and requires an explicit `--provider`. An offline placeholder cannot satisfy it. Treat `failed` with `reason: required_verdict` as exit 1 even when `local.risk_band` is low. Treat a cancelled operation as unassessed. Tail remains snapshot-based and emits one JSON record per changed snapshot.
 
 ## Compatibility and rollout
 
-During pre-1.0 releases publish migrations alongside each breaking change. At v1, follow semantic versioning for public Rust APIs, keep CLI flags and exit meanings stable within a major version and version JSON, configuration, pack and scoring contracts explicitly. Treat UI layout and human formatting as presentation. Ordinarily retain deprecated interfaces through at least one minor release and remove at a major boundary. Document accelerated security changes with a reason and recovery instructions.
+The checked schema rejects undocumented output from this producer. Consumers should ignore additional fields in a known major and reject unknown major versions, states or inconsistent exits. During pre-1.0 releases publish migrations alongside each breaking change. At v1, follow semantic versioning for public Rust APIs, keep CLI flags and exit meanings stable within a major version and version JSON, configuration, pack and scoring contracts explicitly. Treat UI layout and human formatting as presentation. Ordinarily retain deprecated interfaces through at least one minor release and remove at a major boundary. Document accelerated security changes with a reason and recovery instructions.
 
 Rehearse upgrade and rollback on Apple Silicon before distribution. Verify packaged rule availability, compiler floors, schema fixtures, CLI/Inspector/browser parity, signature and checksum results, and consumer behavior with both scoring versions. Record a release decision separately from authorization to publish.
 

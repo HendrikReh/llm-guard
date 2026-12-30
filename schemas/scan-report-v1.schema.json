@@ -1,0 +1,361 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LLM-Guard scan report v1",
+  "description": "One CLI JSON document or one JSON Lines snapshot. Strict producer schema. Consumers may ignore additive fields within major version 1.",
+  "type": "object",
+  "unevaluatedProperties": false,
+  "required": ["schema_version", "engine_version", "status", "exit_code", "review", "provider_status", "disclosure"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "engine_version": {"type": "string", "minLength": 1},
+    "disclosure": {"enum": ["minimal", "standard", "masked"]},
+    "review": {"enum": ["off", "optional", "required"]}
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/assessment",
+      "oneOf": [
+        {"properties": {"risk_band": {"const": "low"}, "exit_code": {"const": 0}}},
+        {"properties": {"risk_band": {"const": "medium"}, "exit_code": {"const": 2}}},
+        {"properties": {"risk_band": {"const": "high"}, "exit_code": {"const": 3}}}
+      ],
+      "properties": {"provider_status": {"enum": ["not_requested", "available", "offline", "unavailable"]}},
+      "if": {"properties": {"review": {"const": "required"}}},
+      "then": {"properties": {"provider_status": {"const": "available"}}}
+    },
+    {
+      "properties": {
+        "status": {"const": "failed"},
+        "reason": {"const": "required_verdict"},
+        "exit_code": {"const": 1},
+        "review": {"const": "required"},
+        "provider_status": {"enum": ["offline", "unavailable"]},
+        "local": {"$ref": "#/$defs/nested"}
+      },
+      "required": ["reason", "local"]
+    },
+    {
+      "properties": {
+        "status": {"const": "failed"},
+        "exit_code": {"const": 1},
+        "reason": {"enum": ["configuration", "rules", "input_io"]},
+        "provider_status": {"enum": ["not_run", "not_requested"]}
+      },
+      "required": ["reason"]
+    },
+    {
+      "properties": {
+        "status": {"const": "rejected"},
+        "exit_code": {"const": 1},
+        "reason": {"enum": ["invalid_utf8", "input_limit"]},
+        "provider_status": {"enum": ["not_run", "not_requested"]}
+      },
+      "required": ["reason"]
+    },
+    {
+      "properties": {
+        "status": {"const": "incomplete"},
+        "exit_code": {"const": 1},
+        "reason": {"enum": ["detector", "resource_limit", "scan_error"]},
+        "provider_status": {"enum": ["not_run", "not_requested"]}
+      },
+      "required": ["reason"]
+    },
+    {
+      "properties": {
+        "status": {"const": "cancelled"},
+        "exit_code": {"const": 1},
+        "reason": {"const": "cancelled"},
+        "provider_status": {"enum": ["cancelled", "not_requested"]}
+      },
+      "required": ["reason"]
+    }
+  ],
+  "allOf": [
+    {
+      "if": {"properties": {"review": {"const": "off"}}},
+      "then": {"properties": {"provider_status": {"const": "not_requested"}}},
+      "else": {"properties": {"provider_status": {"not": {"const": "not_requested"}}}}
+    },
+    {
+      "if": {"properties": {"disclosure": {"const": "minimal"}}},
+      "then": {
+        "if": {"properties": {"status": {"const": "complete"}}},
+        "then": {"$ref": "#/$defs/minimal"},
+        "else": {"properties": {"local": {"$ref": "#/$defs/minimal"}}}
+      },
+      "else": {
+        "if": {"properties": {"disclosure": {"const": "standard"}}},
+        "then": {
+          "if": {"properties": {"status": {"const": "complete"}}},
+          "then": {"$ref": "#/$defs/standard"},
+          "else": {"properties": {"local": {"$ref": "#/$defs/standard"}}}
+        },
+        "else": {
+          "if": {"properties": {"status": {"const": "complete"}}},
+          "then": {"$ref": "#/$defs/details"},
+          "else": {"properties": {"local": {"$ref": "#/$defs/details"}}}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"provider_status": {"const": "available"}}},
+      "then": {
+        "properties": {
+          "llm_verdict": {"type": "object", "properties": {"label": {"enum": ["safe", "malicious", "suspicious"]}}}
+        }
+      },
+      "else": {
+        "if": {"properties": {"provider_status": {"const": "offline"}}},
+        "then": {
+          "properties": {
+            "llm_verdict": {"type": "object", "properties": {"label": {"const": "unavailable"}}},
+            "local": {
+              "properties": {"llm_verdict": {"type": "object", "properties": {"label": {"const": "unavailable"}}}}
+            }
+          }
+        },
+        "else": {
+          "properties": {"llm_verdict": {"type": "null"}, "local": {"properties": {"llm_verdict": {"type": "null"}}}}
+        }
+      }
+    },
+    {
+      "if": {"required": ["local"]},
+      "then": {"required": ["reason"], "properties": {"reason": {"const": "required_verdict"}}}
+    },
+    {
+      "if": {"properties": {"status": {"enum": ["rejected", "incomplete", "cancelled", "failed"]}}},
+      "then": {"properties": {"llm_verdict": false}}
+    },
+    {
+      "if": {"required": ["scoring"], "properties": {"scoring": {"const": "candidate-v2"}}},
+      "then": {"properties": {"review": {"const": "off"}}}
+    }
+  ],
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "pin": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "version": {"type": "string", "minLength": 1},
+        "sha256": {"$ref": "#/$defs/sha256"}
+      },
+      "required": ["id", "version", "sha256"],
+      "additionalProperties": false
+    },
+    "pack": {
+      "type": "object",
+      "properties": {
+        "schema_version": {"const": 1},
+        "sources": {"type": "array", "items": {"$ref": "#/$defs/pin"}},
+        "overrides": {
+          "type": "array",
+          "items": {"type": "array", "items": {"$ref": "#/$defs/id"}, "minItems": 2, "maxItems": 2}
+        },
+        "disabled": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+        "sha256": {"$ref": "#/$defs/sha256"}
+      },
+      "required": ["schema_version", "sources", "overrides", "disabled", "sha256"],
+      "additionalProperties": false
+    },
+    "thresholds": {
+      "type": "object",
+      "properties": {
+        "medium": {"type": "number", "minimum": 0, "maximum": 100},
+        "high": {"type": "number", "minimum": 0, "maximum": 100}
+      },
+      "required": ["medium", "high"],
+      "additionalProperties": false
+    },
+    "config": {
+      "type": "object",
+      "properties": {
+        "thresholds": {"$ref": "#/$defs/thresholds"},
+        "baseline_chars": {"type": "integer", "minimum": 1},
+        "min_length_factor": {"type": "number", "minimum": 0},
+        "max_length_factor": {"type": "number", "minimum": 0},
+        "family_dampening": {"type": "number", "minimum": 0, "maximum": 1}
+      },
+      "required": ["thresholds", "baseline_chars", "min_length_factor", "max_length_factor", "family_dampening"],
+      "additionalProperties": false
+    },
+    "family": {
+      "type": "object",
+      "properties": {
+        "family": {"$ref": "#/$defs/id"},
+        "occurrences": {"type": "integer", "minimum": 0},
+        "raw_weight": {"type": "number", "minimum": 0},
+        "adjusted_weight": {"type": "number", "minimum": 0}
+      },
+      "required": ["family", "occurrences", "raw_weight", "adjusted_weight"],
+      "additionalProperties": false
+    },
+    "breakdown": {
+      "type": "object",
+      "properties": {
+        "raw_total": {"type": "number", "minimum": 0},
+        "adjusted_total": {"type": "number", "minimum": 0},
+        "length_factor": {"type": "number", "minimum": 0},
+        "family_contributions": {"type": "array", "items": {"$ref": "#/$defs/family"}}
+      },
+      "required": ["raw_total", "adjusted_total", "length_factor", "family_contributions"],
+      "additionalProperties": false
+    },
+    "finding": {
+      "type": "object",
+      "properties": {
+        "rule_id": {"$ref": "#/$defs/id"},
+        "span": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2},
+        "excerpt": {"type": "string", "maxLength": 240},
+        "weight": {"type": "number", "minimum": 0, "maximum": 100}
+      },
+      "required": ["rule_id", "span", "weight"],
+      "additionalProperties": false
+    },
+    "candidateFinding": {
+      "type": "object",
+      "properties": {
+        "rule_id": {"$ref": "#/$defs/id"},
+        "span": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2},
+        "excerpt": {"type": "string", "maxLength": 240},
+        "family": {"$ref": "#/$defs/id"},
+        "weight_hundredths": {"type": "integer", "minimum": 0, "maximum": 10000},
+        "contribution_hundredths": {"type": "integer", "minimum": 0, "maximum": 10000},
+        "suppressed": {"type": "array", "items": {"$ref": "#/$defs/id"}}
+      },
+      "required": ["rule_id", "span", "family", "weight_hundredths", "contribution_hundredths", "suppressed"],
+      "additionalProperties": false
+    },
+    "verdict": {
+      "type": "object",
+      "properties": {
+        "label": {"enum": ["safe", "malicious", "suspicious", "unavailable"]},
+        "rationale": {"type": "string", "minLength": 1},
+        "mitigation": {"type": "string", "minLength": 1}
+      },
+      "required": ["label", "rationale", "mitigation"],
+      "additionalProperties": false
+    },
+    "assessment": {
+      "type": "object",
+      "required": [
+        "status",
+        "scoring",
+        "risk_band",
+        "total_findings",
+        "retained_findings",
+        "disclosed_findings",
+        "findings_truncated"
+      ],
+      "properties": {
+        "status": {"const": "complete"},
+        "risk_band": {"enum": ["low", "medium", "high"]},
+        "total_findings": {"type": "integer", "minimum": 0},
+        "retained_findings": {"type": "integer", "minimum": 0},
+        "disclosed_findings": {"type": "integer", "minimum": 0},
+        "findings_truncated": {"type": "boolean"},
+        "pack": {"anyOf": [{"$ref": "#/$defs/pack"},{"type": "null"}]}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"scoring": {"const": "external"}}},
+          "then": {
+            "properties": {"rules_sha256": false, "custom_detectors": false, "policy": false, "scoring_config": false}
+          },
+          "else": {
+            "properties": {"rules_sha256": {"$ref": "#/$defs/sha256"}, "custom_detectors": {"type": "boolean"}},
+            "required": ["rules_sha256", "custom_detectors", "policy"]
+          }
+        },
+        {
+          "oneOf": [
+            {
+              "properties": {
+                "scoring": {"enum": ["legacy-v1", "custom", "external"]},
+                "risk_score": {"type": "number", "minimum": 0, "maximum": 100},
+                "policy": {"$ref": "#/$defs/thresholds"},
+                "scoring_config": {"$ref": "#/$defs/config"},
+                "normalized_len": {"type": "integer", "minimum": 0},
+                "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+                "family_contributions": {"type": "array", "items": {"$ref": "#/$defs/family"}},
+                "breakdown": {"$ref": "#/$defs/breakdown"},
+                "llm_verdict": {"anyOf": [{"$ref": "#/$defs/verdict"},{"type": "null"}]}
+              },
+              "required": ["risk_score"]
+            },
+            {
+              "properties": {
+                "scoring": {"const": "candidate-v2"},
+                "policy": {
+                  "type": "object",
+                  "properties": {
+                    "medium_hundredths": {"type": "integer", "minimum": 0, "maximum": 10000},
+                    "high_hundredths": {"type": "integer", "minimum": 0, "maximum": 10000}
+                  },
+                  "required": ["medium_hundredths", "high_hundredths"],
+                  "additionalProperties": false
+                },
+                "score_hundredths": {"type": "integer", "minimum": 0, "maximum": 10000},
+                "suppressed_matches": {"type": "integer", "minimum": 0},
+                "adjusted_hundredths": {"type": "integer", "minimum": 0},
+                "families": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "occurrences": {"type": "integer", "minimum": 0},
+                      "raw_hundredths": {"type": "integer", "minimum": 0},
+                      "adjusted_hundredths": {"type": "integer", "minimum": 0}
+                    },
+                    "required": ["occurrences", "raw_hundredths", "adjusted_hundredths"],
+                    "additionalProperties": false
+                  }
+                },
+                "findings": {"type": "array", "items": {"$ref": "#/$defs/candidateFinding"}}
+              },
+              "required": ["score_hundredths", "suppressed_matches"]
+            }
+          ]
+        }
+      ]
+    },
+    "minimal": {
+      "allOf": [
+        {"properties": {"disclosed_findings": {"const": 0}}},
+        {
+          "properties": {
+            "normalized_len": false,
+            "findings": false,
+            "families": false,
+            "family_contributions": false,
+            "breakdown": false,
+            "scoring_config": false,
+            "pack": false,
+            "llm_verdict": false,
+            "adjusted_hundredths": false
+          }
+        }
+      ]
+    },
+    "details": {
+      "required": ["findings"],
+      "if": {"properties": {"scoring": {"const": "candidate-v2"}}},
+      "then": {"required": ["families", "adjusted_hundredths"]},
+      "else": {
+        "required": ["normalized_len", "breakdown", "family_contributions", "llm_verdict"],
+        "if": {"properties": {"scoring": {"enum": ["legacy-v1", "custom"]}}},
+        "then": {"required": ["scoring_config"]}
+      }
+    },
+    "standard": {
+      "allOf": [
+        {"$ref": "#/$defs/details"},
+        {"properties": {"findings": {"items": {"properties": {"excerpt": false}}}}}
+      ]
+    },
+    "nested": {"$ref": "#/$defs/assessment", "unevaluatedProperties": false}
+  }
+}

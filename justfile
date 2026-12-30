@@ -50,7 +50,12 @@ fmt-check-local:
     cargo fmt --manifest-path inspector/Cargo.toml -- --check
 
 # Run the full local verification sequence.
-verify-local: fmt-check-local evaluation-local scoring-local check-local clippy-local test-local
+verify-local: fmt-check-local evaluation-local scoring-local check-local clippy-local test-local contracts-local
+
+# Compare the CLI with versioned JSON fixtures, using a local review mock only.
+contracts-local:
+    CARGO_TARGET_DIR="{{root_target}}" cargo build --locked -p llm-guard-cli
+    uv run --with jsonschema==4.26.0 python -B scripts/check_report_contract.py
 
 # Validate the public synthetic labeling pilot without accessing any private corpus.
 evaluation-local:

@@ -54,7 +54,7 @@ This document describes the testing strategy, test execution, and quality assura
 
 ## Worktree recipes
 
-Run `just` or `just --list` for help without a build. Run `just verify-local` to check formatting, compile, lint and run tests in the root workspace and Inspector. Run `just scoring-local` for the [paired scoring comparison](EVALUATION.md#candidate-scoring-comparison). For a single stage use `just check-local`, `just clippy-local` or `just test-local`. Each recipe overrides an inherited `CARGO_TARGET_DIR` with the checkout’s absolute `target/` or `inspector/target/` directory. Inspect the paths without building with `just --dry-run verify-local`.
+Run `just` or `just --list` for help without a build. Run `just verify-local` to check formatting, compile, lint and run tests in the root workspace and Inspector. Run `just scoring-local` for the [paired scoring comparison](EVALUATION.md#candidate-scoring-comparison). The verification recipe also runs `just contracts-local` with uv and jsonschema 4.26.0. After caching the dependency, set `UV_OFFLINE=1` for offline resolution. The [contract checker](../scripts/check_report_contract.py) uses a loopback mock and synthetic inputs. It compares scan, error and tail output to [CLI fixtures](../crates/llm-guard-cli/tests/fixtures/v1/) and validates [core records](../crates/llm-guard-core/tests/fixtures/report-v1.jsonl) against the [v1 schema](../schemas/scan-report-v1.schema.json). Review fixture changes against the corresponding exit, privacy and migration rules. For a single stage use `just check-local`, `just clippy-local` or `just test-local`. Each recipe overrides an inherited `CARGO_TARGET_DIR` with the checkout’s absolute `target/` or `inspector/target/` directory. Inspect the paths without building with `just --dry-run verify-local`.
 
 `just bench-local` runs Cargo benchmark targets in the root workspace. The planned Criterion measurements are tracked separately in [the performance protocol](PERFORMANCE.md). For direct Cargo commands below, set `CARGO_TARGET_DIR="$PWD/target"` from the checkout root and use `CARGO_TARGET_DIR="$PWD/inspector/target"` for Inspector.
 
@@ -245,7 +245,7 @@ Run `cargo test -p llm-guard-core --lib` and `cargo test -p llm-guard-cli --bin 
 - **End-to-End CLI Workflows:**
   - Complete scan pipeline from input → detection → scoring → output
   - CLI argument parsing and validation
-  - Exit code behavior (0 low, 2 medium, 3 high, 1 error, with syntax errors also using 2 in v0.10.0)
+  - Exit code behavior (0 low, 2 medium, 3 high, 1 error, 64 syntax in source builds)
 - **Configuration Integration:**
   - Config file loading and precedence rules
   - Environment variable overrides
@@ -926,7 +926,7 @@ The native crate has a separate lockfile. Run `cargo test --locked --manifest-pa
 
 [Golden JSON reports](../crates/llm-guard-cli/tests/fixtures/v0.10.0/) were captured from the unchanged v0.10.0 CLI at scanner revision `5b27698`, using bundled rules, UTF-8 stdin without a trailing newline and no provider. Run `cargo test --locked -p llm-guard-cli legacy` to compare both the core renderer and the CLI, including offsets, breakdown and exit status. The tail test calls the polling method directly to avoid timing-dependent sleeps.
 
-Lowercasing the first letter of the medium fixture adds a keyword match at the regex span, raising 55 to 61.25. Padding the Unicode low case to 800 scalar values changes its score from 20 to 40. Invalid syntax and medium risk both exit 2, but only a successful scan emits JSON. Initial empty and repeated tail snapshots emit nothing. Emptying a previously nonempty file emits one low report. Keep these cases as legacy comparisons when introducing new scoring or exit contracts.
+Lowercasing the first letter of the medium fixture adds a keyword match at the regex span, raising 55 to 61.25. Padding the Unicode low case to 800 scalar values changes its score from 20 to 40. In v0.10.0 invalid syntax and medium risk both exit 2. Source builds use 64 for syntax errors and emit a versioned JSON record on operational failure when the stream is writable. Initial empty and repeated tail snapshots emit nothing. Emptying a previously nonempty file emits one low report. Keep these cases as legacy comparisons when introducing new scoring or exit contracts.
 
 ## Local operation with ambient provider settings
 

@@ -4,7 +4,8 @@ use serde::{ser::SerializeMap, Serialize, Serializer};
 use std::io::Write;
 
 /// Local machine output only. Does not change scoring, retention or provider requests.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Disclosure {
     /// Score, band and counts only.
     Minimal,
@@ -36,16 +37,140 @@ pub enum JsonFormat {
     Line,
 }
 
+/// Major version of the machine scan report, independent of the crate version.
+pub const REPORT_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewMode {
+    Off,
+    Optional,
+    Required,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ProviderStatus {
+    NotRequested,
+    NotRun,
+    Cancelled,
+    Offline,
+    Available,
+    Unavailable,
+}
+
+impl ReviewMode {
+    fn provider(self, report: Option<&ScanReport>) -> ProviderStatus {
+        if self == Self::Off {
+            return ProviderStatus::NotRequested;
+        }
+        let Some(report) = report else {
+            return ProviderStatus::NotRun;
+        };
+        match report.llm_verdict.as_ref().map(|v| v.label.as_str()) {
+            Some("safe" | "suspicious" | "malicious") => ProviderStatus::Available,
+            Some("unavailable") => ProviderStatus::Offline,
+            _ => ProviderStatus::Unavailable,
+        }
+    }
+
+    /// The operation fails if a required review did not return a live verdict.
+    pub fn exit_code(self, report: &ScanReport) -> i32 {
+        if self == Self::Required && self.provider(Some(report)) != ProviderStatus::Available {
+            return 1;
+        }
+        band_exit(report.risk_band)
+    }
+}
+
+fn band_exit(band: crate::RiskBand) -> i32 {
+    match band {
+        crate::RiskBand::Low => 0,
+        crate::RiskBand::Medium => 2,
+        crate::RiskBand::High => 3,
+    }
+}
+
+/// Safe failure codes only. No path, input, configuration or provider error text.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportFailure {
+    Configuration,
+    Rules,
+    InputIo,
+    InputLimit,
+    InvalidUtf8,
+    Cancelled,
+    ResourceLimit,
+    Detector,
+    ScanError,
+}
+
+impl ReportFailure {
+    fn status(self) -> &'static str {
+        match self {
+            Self::InputLimit | Self::InvalidUtf8 => "rejected",
+            Self::ResourceLimit | Self::Detector | Self::ScanError => "incomplete",
+            Self::Cancelled => "cancelled",
+            Self::Configuration | Self::Rules | Self::InputIo => "failed",
+        }
+    }
+}
+
+impl From<&ScanError> for ReportFailure {
+    fn from(error: &ScanError) -> Self {
+        match error {
+            ScanError::Resource(_) => Self::ResourceLimit,
+            ScanError::Detector => Self::Detector,
+            ScanError::Configuration(_) => Self::Configuration,
+            ScanError::Source(_)
+            | ScanError::Compilation(_)
+            | ScanError::Keywords
+            | ScanError::Rule(_) => Self::Rules,
+        }
+    }
+}
+
 impl JsonFormat {
-    /// Pass a completed scan or the error returned while scanning. Writing an
-    /// incomplete record successfully does not turn the scan into a success.
+    /// Write a local assessment. Use [Self::write_reviewed] when a provider was requested.
     pub fn write_report(
         self,
         out: impl Write,
         scan: Result<&ScanReport, &ScanError>,
         disclosure: Disclosure,
     ) -> std::io::Result<()> {
-        self.write(out, scan.map(Assessment::Legacy), disclosure)
+        let review = if scan.is_ok_and(|r| r.llm_verdict.is_some()) {
+            ReviewMode::Optional
+        } else {
+            ReviewMode::Off
+        };
+        self.write_reviewed(out, scan, disclosure, review)
+    }
+
+    /// A successful write can carry a failed operation. Check [ReviewMode::exit_code].
+    pub fn write_reviewed(
+        self,
+        out: impl Write,
+        scan: Result<&ScanReport, &ScanError>,
+        disclosure: Disclosure,
+        review: ReviewMode,
+    ) -> std::io::Result<()> {
+        self.write(
+            out,
+            scan.map(Assessment::Legacy).map_err(Into::into),
+            disclosure,
+            review,
+        )
+    }
+
+    pub fn write_failure(
+        self,
+        out: impl Write,
+        failure: ReportFailure,
+        disclosure: Disclosure,
+        review: ReviewMode,
+    ) -> std::io::Result<()> {
+        self.write(out, Err(failure), disclosure, review)
     }
 
     /// Apply the chosen policy only to a successful candidate assessment.
@@ -58,18 +183,25 @@ impl JsonFormat {
     ) -> std::io::Result<()> {
         self.write(
             out,
-            scan.map(|r| Assessment::Candidate(r, policy)),
+            scan.map(|r| Assessment::Candidate(r, policy))
+                .map_err(Into::into),
             disclosure,
+            ReviewMode::Off,
         )
     }
 
     fn write(
         self,
         mut out: impl Write,
-        scan: Result<Assessment<'_>, &ScanError>,
+        scan: Result<Assessment<'_>, ReportFailure>,
         disclosure: Disclosure,
+        review: ReviewMode,
     ) -> std::io::Result<()> {
-        let record = Record { scan, disclosure };
+        let record = Record {
+            scan,
+            disclosure,
+            review,
+        };
         match self {
             Self::Pretty => serde_json::to_writer_pretty(&mut out, &record)?,
             Self::Line => serde_json::to_writer(&mut out, &record)?,
@@ -85,30 +217,97 @@ enum Assessment<'a> {
 }
 
 struct Record<'a> {
-    scan: Result<Assessment<'a>, &'a ScanError>,
+    scan: Result<Assessment<'a>, ReportFailure>,
     disclosure: Disclosure,
+    review: ReviewMode,
 }
 
 impl Serialize for Record<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
-        let assessment = match self.scan {
-            Ok(report) => report,
-            Err(error) => {
-                let reason = match error {
-                    ScanError::Resource(_) => "resource_limit",
-                    ScanError::Detector => "detector",
-                    _ => "scan_error",
-                };
-                map.serialize_entry("status", "incomplete")?;
-                map.serialize_entry("reason", reason)?;
-                return map.end();
-            }
+        map.serialize_entry("schema_version", &REPORT_SCHEMA_VERSION)?;
+        map.serialize_entry("engine_version", env!("CARGO_PKG_VERSION"))?;
+        map.serialize_entry("disclosure", &self.disclosure)?;
+        map.serialize_entry("review", &self.review)?;
+        let legacy = match self.scan {
+            Ok(Assessment::Legacy(r)) => Some(r),
+            _ => None,
         };
+        let provider = match (self.review, self.scan) {
+            (ReviewMode::Optional | ReviewMode::Required, Err(ReportFailure::Cancelled)) => {
+                ProviderStatus::Cancelled
+            }
+            _ => self.review.provider(legacy),
+        };
+        map.serialize_entry("provider_status", &provider)?;
+        match self.scan {
+            Err(error) => {
+                map.serialize_entry("status", error.status())?;
+                map.serialize_entry("reason", &error)?;
+                map.serialize_entry("exit_code", &1)?;
+            }
+            Ok(assessment) => {
+                let code = match assessment {
+                    Assessment::Legacy(r) => self.review.exit_code(r),
+                    Assessment::Candidate(r, policy) => band_exit(policy.band(r.score)),
+                };
+                map.serialize_entry("exit_code", &code)?;
+                let local = Local {
+                    assessment,
+                    disclosure: self.disclosure,
+                    provider,
+                };
+                if code == 1 {
+                    map.serialize_entry("status", "failed")?;
+                    map.serialize_entry("reason", "required_verdict")?;
+                    map.serialize_entry("local", &local)?;
+                } else {
+                    local.entries(&mut map)?;
+                }
+            }
+        }
+        map.end()
+    }
+}
+
+struct Local<'a> {
+    assessment: Assessment<'a>,
+    disclosure: Disclosure,
+    provider: ProviderStatus,
+}
+
+impl Serialize for Local<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        self.entries(&mut map)?;
+        map.end()
+    }
+}
+
+impl Local<'_> {
+    fn entries<M: SerializeMap>(&self, map: &mut M) -> Result<(), M::Error> {
         let details = self.disclosure != Disclosure::Minimal;
         let masked = self.disclosure == Disclosure::Masked;
-        let (total, retained) = match assessment {
+        let (total, retained) = match self.assessment {
             Assessment::Legacy(r) => {
+                if let Some(id) = &r.provenance {
+                    map.serialize_entry("rules_sha256", &id.rules_sha256)?;
+                    map.serialize_entry("custom_detectors", &id.custom_detectors)?;
+                    map.serialize_entry(
+                        "scoring",
+                        if id.custom_score {
+                            "custom"
+                        } else {
+                            "legacy-v1"
+                        },
+                    )?;
+                    map.serialize_entry("policy", &id.config.thresholds)?;
+                    if details {
+                        map.serialize_entry("scoring_config", &id.config)?;
+                    }
+                } else {
+                    map.serialize_entry("scoring", "external")?;
+                }
                 map.serialize_entry("risk_score", &r.risk_score)?;
                 map.serialize_entry("risk_band", &r.risk_band)?;
                 if details {
@@ -122,17 +321,25 @@ impl Serialize for Record<'_> {
                         &r.score_breakdown.family_contributions,
                     )?;
                     map.serialize_entry("breakdown", &r.score_breakdown)?;
-                    map.serialize_entry("llm_verdict", &r.llm_verdict)?;
+                    let verdict = r.llm_verdict.as_ref().filter(|_| {
+                        matches!(
+                            self.provider,
+                            ProviderStatus::Available | ProviderStatus::Offline
+                        )
+                    });
+                    map.serialize_entry("llm_verdict", &verdict)?;
                 }
                 (r.total_findings() as u64, r.retained_findings() as u64)
             }
             Assessment::Candidate(r, policy) => {
+                map.serialize_entry("rules_sha256", r.rules_sha256)?;
+                map.serialize_entry("custom_detectors", &r.custom_detectors)?;
+                map.serialize_entry("policy", &policy)?;
                 map.serialize_entry("scoring", r.scoring)?;
                 map.serialize_entry("score_hundredths", &r.score)?;
                 map.serialize_entry("risk_band", &policy.band(r.score))?;
                 map.serialize_entry("suppressed_matches", &r.suppressed_matches)?;
                 if details {
-                    map.serialize_entry("policy", &policy)?;
                     map.serialize_entry("pack", &r.pack)?;
                     map.serialize_entry("adjusted_hundredths", &r.adjusted_hundredths)?;
                     map.serialize_entry("families", &r.families)?;
@@ -146,7 +353,7 @@ impl Serialize for Record<'_> {
         map.serialize_entry("findings_truncated", &(total > retained))?;
         map.serialize_entry("disclosed_findings", &if details { retained } else { 0 })?;
         map.serialize_entry("status", "complete")?;
-        map.end()
+        Ok(())
     }
 }
 

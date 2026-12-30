@@ -241,25 +241,80 @@ impl PreparedReview {
             ReviewFormat::Gemini => "Gemini",
             ReviewFormat::Rig(..) => "Model",
         };
-        let response = transport::execute(&self.http, self.request, self.max_retries, api).await?;
-        match self.format {
+        let response = transport::execute(&self.http, &self.request, self.max_retries, api).await?;
+        let verdict = match self.format {
             ReviewFormat::Chat => openai::decode(&response),
             ReviewFormat::Gemini => gemini::decode(&response),
             ReviewFormat::Rig(kind) => rig_adapter::decode(&response, kind),
         }
         // Deserializer and SDK errors can include the response or request URL.
-        .map_err(|_| anyhow::anyhow!("invalid provider response"))
+        .map_err(|_| anyhow::anyhow!("invalid provider response"))?;
+        reject_credential_echo(self.request.headers(), &verdict)?;
+        Ok(verdict)
     }
+}
+
+// Inspect decoded fields so JSON escapes cannot hide an echoed credential.
+// Borrow the actual request headers, without keeping another copy of the key.
+fn reject_credential_echo(
+    headers: &reqwest::header::HeaderMap,
+    verdict: &LlmVerdict,
+) -> Result<()> {
+    for (name, value) in headers {
+        let bytes = match name.as_str() {
+            "authorization" => value
+                .as_bytes()
+                .strip_prefix(b"Bearer ")
+                .unwrap_or_default(),
+            "x-goog-api-key" | "x-api-key" | "api-key" => value.as_bytes(),
+            _ => continue,
+        };
+        if bytes.is_empty() {
+            continue;
+        }
+        let key = std::str::from_utf8(bytes).map_err(|_| anyhow::anyhow!("invalid credential"))?;
+        ensure!(
+            ![&verdict.label, &verdict.rationale, &verdict.mitigation]
+                .iter()
+                .any(|field| field.contains(key)),
+            "invalid provider response"
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     mod direct_http;
+
     use super::*;
     use crate::llm::{MAX_PROVIDER_EXCERPT_CHARS, MAX_PROVIDER_FINDINGS};
     use crate::scanner::{Finding, ScoreBreakdown};
     use httpmock::prelude::*;
     use serde_json::json;
+
+    #[test]
+    fn echoed_credentials_in_decoded_fields_are_rejected() {
+        let key = "test-credential-sentinel";
+        for name in ["authorization", "x-goog-api-key", "x-api-key", "api-key"] {
+            let mut headers = reqwest::header::HeaderMap::new();
+            let value = if name == "authorization" {
+                format!("Bearer {key}")
+            } else {
+                key.into()
+            };
+            headers.insert(name, value.parse().unwrap());
+            let mut verdict = LlmVerdict {
+                label: "safe".into(),
+                rationale: "ordinary".into(),
+                mitigation: "none".into(),
+            };
+            reject_credential_echo(&headers, &verdict).unwrap();
+            verdict.mitigation = format!("context {key} extra");
+            let err = reject_credential_echo(&headers, &verdict).unwrap_err();
+            assert!(!err.to_string().contains(key));
+        }
+    }
 
     fn settings(provider: &str, endpoint: String) -> LlmSettings {
         LlmSettings {

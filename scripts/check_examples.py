@@ -100,7 +100,8 @@ def snippets(home, path):
                         check(value["risk_band"] == {"0":"low", "2":"medium", "3":"high"}[status],
                               "band mismatch")
                         if key == "source":
-                            check(value["status"] == "complete", "incomplete example")
+                            check(value["schema_version"] == 1 and value["status"] == "complete"
+                                  and value["exit_code"] == int(status), "unexpected scan contract")
                         if "minimal" in args:
                             check("findings" not in value and value["disclosed_findings"] == 0,
                                   "unexpected minimal details")

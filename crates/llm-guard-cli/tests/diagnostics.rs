@@ -174,6 +174,14 @@ fn provider_labels_cannot_change_local_policy_or_score() {
         } else {
             assert!(verdict.is_null());
         }
+        let mut expected = expected.clone();
+        expected["review"] = "optional".into();
+        expected["provider_status"] = if label == "malicious" {
+            "available"
+        } else {
+            "unavailable"
+        }
+        .into();
         assert_eq!(actual, expected);
         mock.assert_calls(1);
     }

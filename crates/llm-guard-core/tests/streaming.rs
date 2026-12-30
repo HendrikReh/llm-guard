@@ -75,8 +75,11 @@ fn exhaustion_never_serializes_a_score_or_error_payload() {
         format
             .write_report(&mut out, Err(&error), Disclosure::Masked)
             .unwrap();
-        let expected = json!({"status":"incomplete","reason":"resource_limit"});
+        let mut expected = json!({"schema_version":1, "engine_version":env!("CARGO_PKG_VERSION"),
+            "status":"incomplete","reason":"resource_limit","exit_code":1,
+            "disclosure":"masked","review":"off","provider_status":"not_requested"});
         assert_eq!(serde_json::from_slice::<Value>(&out).unwrap(), expected);
+        expected["disclosure"] = "standard".into();
         out.clear();
         format
             .write_v2(
@@ -130,4 +133,69 @@ fn streams_to_short_writers_and_propagates_body_and_delimiter_failures() {
             assert_eq!(err.kind(), io::ErrorKind::WriteZero);
         }
     }
+}
+
+#[test]
+fn candidate_and_incomplete_records_match_schema_fixtures() {
+    let scanner = CompiledScanner::bundled().unwrap();
+    let mut out = Vec::new();
+    JsonFormat::Line
+        .write_v2(
+            &mut out,
+            scanner.score_v2("api key").as_ref(),
+            ScorePolicy::default(),
+            Disclosure::Standard,
+        )
+        .unwrap();
+    for error in [ScanError::Detector, ScanError::Resource("sensitive")] {
+        JsonFormat::Line
+            .write_report(&mut out, Err(&error), Disclosure::Standard)
+            .unwrap();
+    }
+    JsonFormat::Line
+        .write_failure(
+            &mut out,
+            llm_guard_core::ReportFailure::ScanError,
+            Disclosure::Standard,
+            llm_guard_core::ReviewMode::Off,
+        )
+        .unwrap();
+    let records = |lines: &str| {
+        lines
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        records(std::str::from_utf8(&out).unwrap()),
+        records(include_str!("fixtures/report-v1.jsonl"))
+    );
+}
+
+#[test]
+fn legacy_policy_and_rule_identity_follow_the_compiled_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("keywords.txt");
+    let repo = llm_guard_core::FileRuleRepository::new(dir.path());
+    std::fs::write(&path, "A|20|sample|alpha").unwrap();
+    let mut scanner = CompiledScanner::builder()
+        .with_config(llm_guard_core::RiskConfig {
+            thresholds: llm_guard_core::RiskThresholds::new(1.0, 5.0).unwrap(),
+            ..Default::default()
+        })
+        .from_repository(&repo)
+        .unwrap();
+    let first = scanner.scan("alpha").unwrap();
+    let digest = scanner.rules_sha256().to_owned();
+    std::fs::write(&path, "A|30|sample|beta").unwrap();
+    scanner.reload(&repo).unwrap();
+    assert_ne!(digest, scanner.rules_sha256());
+    let mut bytes = vec![];
+    JsonFormat::Line
+        .write_report(&mut bytes, Ok(&first), Disclosure::Minimal)
+        .unwrap();
+    let r: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(r["rules_sha256"], digest);
+    assert_eq!(r["policy"], json!({"medium":1.0,"high":5.0}));
+    assert_eq!(r["exit_code"], 3);
 }

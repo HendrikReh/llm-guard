@@ -44,7 +44,7 @@ fn direct(config: &LlmSettings) -> Result<(Client, Request)> {
 
 async fn send_direct(config: &LlmSettings) -> Result<LlmVerdict> {
     let (http, request) = direct(config)?;
-    let response = transport::execute(&http, request, config.max_retries, "Model").await?;
+    let response = transport::execute(&http, &request, config.max_retries, "Model").await?;
     rig_adapter::decode(&response, ProviderKind::Anthropic)
         .map_err(|_| anyhow::anyhow!("invalid provider response"))
 }

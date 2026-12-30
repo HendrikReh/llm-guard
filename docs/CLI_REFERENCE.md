@@ -46,6 +46,7 @@ Options:
       --debug                          Enable diagnostic metadata on stderr without provider payloads
       --tail                           Tail the specified file for changes (requires --file)
       --with-llm                       Send a prompt excerpt and finding metadata to an optional LLM provider
+      --require-llm                    Request a live verdict from an explicit --provider. Exit 1 if unavailable
       --provider <PROVIDER>            Select a configured profile or provider (e.g. openrouter, ollama, omlx, hermes)
       --model <MODEL>                  Override model identifier for the selected provider
       --endpoint <ENDPOINT>            Override endpoint/base URL for the selected provider

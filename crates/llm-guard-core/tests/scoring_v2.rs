@@ -136,13 +136,18 @@ fn no_score_on_late_detector_error() {
     JsonFormat::Line
         .write_report(&mut out, legacy.as_ref(), Disclosure::Minimal)
         .unwrap();
-    let expected = serde_json::json!({"status":"incomplete","reason":"detector"});
+    let expected = |mode: &str| {
+        serde_json::json!({
+            "schema_version":1,"engine_version":env!("CARGO_PKG_VERSION"),"disclosure":mode,
+            "review":"off","provider_status":"not_requested","status":"incomplete","reason":"detector","exit_code":1
+        })
+    };
     let records: Vec<serde_json::Value> = std::str::from_utf8(&out)
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    assert_eq!(records, [expected.clone(), expected]);
+    assert_eq!(records, [expected("masked"), expected("minimal")]);
 }
 
 proptest! {
@@ -195,7 +200,11 @@ proptest! {
         prop_assert_eq!(rows, expected);
         rules.reverse();
         let other = scanner(&rules, cap);
-        prop_assert_eq!(&v, &other.score_v2(&input).unwrap());
+        let mut reordered = other.score_v2(&input).unwrap();
+        // Ordered source identity changes even when all candidate evidence is invariant.
+        prop_assert_ne!(reordered.rules_sha256, v.rules_sha256);
+        reordered.rules_sha256 = v.rules_sha256;
+        prop_assert_eq!(&v, &reordered);
         prop_assert_eq!(&v, &s.score_v2(&input).unwrap());
         let increased = s.score_v2(&(input + "abc")).unwrap();
         prop_assert!(increased.score >= v.score);
@@ -212,7 +221,11 @@ proptest! {
         rules.reverse();
         let second = scanner(&rules, cap);
         let report = first.score_v2(&input).unwrap();
-        prop_assert_eq!(&report, &second.score_v2(&input).unwrap());
+        let mut reordered = second.score_v2(&input).unwrap();
+        // Ordered source identity changes even when all candidate evidence is invariant.
+        prop_assert_ne!(reordered.rules_sha256, report.rules_sha256);
+        reordered.rules_sha256 = report.rules_sha256;
+        prop_assert_eq!(&report, &reordered);
         prop_assert_eq!(report.suppressed_matches, repeats as u64);
         for (i, row) in report.findings.iter().enumerate() {
             prop_assert_eq!(row.span, (i, i + 1));

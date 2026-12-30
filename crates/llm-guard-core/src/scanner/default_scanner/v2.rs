@@ -86,6 +86,8 @@ impl<'de> Deserialize<'de> for ScorePolicy {
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct V2Assessment<'a> {
     pub scoring: &'static str,
+    pub rules_sha256: &'a str,
+    pub custom_detectors: bool,
     pub pack: Option<&'a PackIdentity>,
     #[serde(rename = "score_hundredths")]
     pub score: FixedScore,
@@ -269,6 +271,8 @@ impl CompiledScanner {
         }
         Ok(V2Assessment {
             scoring: SCORING_V2,
+            rules_sha256: self.rules_sha256(),
+            custom_detectors: !c.custom.is_empty(),
             pack: self.identity.as_ref(),
             score: FixedScore(adjusted_hundredths.min(u64::from(MAX)) as u16),
             adjusted_hundredths,

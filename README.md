@@ -16,7 +16,7 @@
 
 Scan a prompt or chat transcript for attempts to override instructions, reveal hidden prompts, or run commands. LLM-Guard shows the matching rules, byte ranges, excerpts, and the calculation behind each score. Use JSON and exit codes to route flagged inputs for review.
 
-The [browser scanner](https://hendrikreh.github.io/llm-guard/#scanner) runs the same Rust code via WebAssembly. It never uploads or saves prompts. Only your theme preference is saved locally. [Inspector](#native-desktop-app) and the [CLI](docs/USAGE.md) also scan locally. Optional model reviews require **Confirm & send** in Inspector or `--with-llm` in the CLI.
+The [browser scanner](https://hendrikreh.github.io/llm-guard/#scanner) runs the same Rust code via WebAssembly. It never uploads or saves prompts. Only your theme preference is saved locally. [Inspector](#native-desktop-app) and the [CLI](docs/USAGE.md) also scan locally. Model reviews require **Confirm & send** in Inspector or an explicit CLI review flag (`--with-llm` or, in source builds, `--require-llm`).
 
 > **Proof of concept.** Rule matching can miss harmful prompts and flag legitimate ones. A low score cannot establish that an instruction is safe to execute. [Read the limitations](docs/SECURITY.md).
 
@@ -123,9 +123,9 @@ The family is the part of the rule ID before the first underscore. The highest-w
 | Below 25 | Low | 0 |
 | 25 to under 60 | Medium | 2 |
 | 60 to 100 | High | 3 |
-| Scan failed | No report | 1 |
+| Operation failed | No authoritative top-level band | 1 |
 
-A CLI syntax error can also exit with `2`. Check for a valid JSON report before treating that status as a medium-risk scan.
+The v0.10.0 release can also exit with `2` on syntax errors. Source builds use `64` for syntax errors. Check the [scan contract](docs/USAGE.md#json-and-exit-codes) before using a score. A required verdict failure returns exit 1 and preserves the completed local assessment under `local`.
 
 ## Native desktop app
 
@@ -159,7 +159,7 @@ In Inspector, **Send masked excerpt** opens a [local preview](docs/INSPECTOR.md#
   <img src="site/inspector-findings-light.png" alt="Inspector previews two of three findings for an Ollama request. The local score remains 60 out of 100." width="1000">
 </picture>
 
-The CLI applies saved settings without a preview. For a local-only scan, omit `--with-llm`. In v0.10.0 a profile named `noop` can select a live provider. Only try the built-in adapter below in a trusted directory after verifying that no profile redefines it. [Check configuration risks](docs/SECURITY.md#configuration-and-trust).
+The CLI applies saved settings without a preview. For a local-only scan, omit both review flags. In v0.10.0 a profile named `noop` can select a live provider. Only try the built-in adapter below in a trusted directory after verifying that no profile redefines it. [Check configuration risks](docs/SECURITY.md#configuration-and-trust).
 
 <!-- check-cli: source 0 0 -->
 

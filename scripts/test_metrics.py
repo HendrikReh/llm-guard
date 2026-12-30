@@ -66,6 +66,14 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(decode(b'{"status":"incomplete","risk_score":0}', 1),
                          {"status": "incomplete"})
 
+    def test_versioned_local_reports_require_a_known_major_and_matching_exit(self):
+        record = dict(schema_version=1, exit_code=0, review="off", provider_status="not_requested",
+                      risk_score=0, risk_band="low", status="complete", scoring="legacy-v1")
+        self.assertEqual(decode(json.dumps(record), 0)["status"], "complete")
+        for change in (dict(schema_version=2), dict(exit_code=1), dict(review="required"),
+                       dict(scoring="unknown"), dict(status="cancelled")):
+            self.assertEqual(decode(json.dumps(record | change), 0)["status"], "failed")
+
     def test_baseline_recomputes_and_rejects_mismatched_corpus(self):
         pilot = load("pilot-v1.json")
         baseline = load("baseline-v0.10.0.json")

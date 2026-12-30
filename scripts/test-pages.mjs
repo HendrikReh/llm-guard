@@ -97,7 +97,12 @@ for (const input of [
   assert.ok([0, 2, 3].includes(result.status), result.error?.message ?? result.stderr);
   const report = JSON.parse(await scan(input));
   assert.deepEqual(report, JSON.parse(result.stdout));
+  assert.equal(report.schema_version, 1);
+  assert.equal(report.exit_code, result.status);
   assert.equal(report.status, "complete");
+  assert.equal(report.provider_status, "not_requested");
+  assert.equal(report.scoring, "legacy-v1");
+  assert.match(report.rules_sha256, /^[a-f0-9]{64}$/);
   assert.equal(report.disclosed_findings, report.findings.length);
   assert.ok(report.findings.every(row => !("excerpt" in row)));
 }

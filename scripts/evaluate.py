@@ -13,6 +13,15 @@ from evaluation_metrics import band, changes, report, DRAWS, SEED, POINTS, STATU
 def decode(raw, code):
     try:
         data = json.loads(raw)
+        # Keep the unversioned release replayable. Never interpret an unknown
+        # report major, a required-review failure or a mismatched exit as low.
+        if "schema_version" in data:
+            if (type(data["schema_version"]) is not int or data["schema_version"] != 1
+                    or type(data["exit_code"]) is not int or data["exit_code"] != code
+                    or data["provider_status"] != "not_requested" or data["review"] != "off"):
+                return {"status": "failed"}
+            if data["status"] == "complete" and data["scoring"] != "legacy-v1":
+                return {"status": "failed"}
         status = data.get("status", "complete")
         if status in STATUS[1:]:
             return {"status": status}

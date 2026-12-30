@@ -94,7 +94,7 @@ pub(super) fn client(settings: &LlmSettings) -> Result<Client> {
 
 pub(super) async fn execute(
     http: &Client,
-    request: Request,
+    request: &Request,
     mut retries: u32,
     api: &str,
 ) -> Result<Vec<u8>> {

@@ -205,6 +205,10 @@ pub struct LlmVerdict {
 /// End-to-end report produced by the scanner pipeline.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanReport {
+    /// Runtime provenance for the versioned writer. Absent for manually
+    /// constructed or deserialized legacy reports.
+    #[serde(skip)]
+    pub(crate) provenance: Option<LegacyProvenance>,
     /// Present only for explicit v1 packs. Legacy reports keep their original wire format.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pack: Option<PackIdentity>,
@@ -215,6 +219,14 @@ pub struct ScanReport {
     pub risk_band: RiskBand,
     pub llm_verdict: Option<LlmVerdict>,
     pub score_breakdown: ScoreBreakdown,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct LegacyProvenance {
+    pub rules_sha256: String,
+    pub config: RiskConfig,
+    pub custom_score: bool,
+    pub custom_detectors: bool,
 }
 
 /// Contribution of a rule family (prefix before `_`) toward the overall score.
@@ -299,6 +311,7 @@ impl ScanReport {
     ) -> Self {
         let clamped_score = risk_score.clamp(0.0, 100.0);
         Self {
+            provenance: None,
             pack: None,
             risk_band: RiskBand::from_score(clamped_score),
             risk_score: clamped_score,
@@ -318,6 +331,7 @@ impl ScanReport {
     ) -> Self {
         let risk_score = breakdown.risk_score();
         Self {
+            provenance: None,
             pack: None,
             risk_band: RiskBand::from_score_with_thresholds(risk_score, thresholds),
             risk_score,

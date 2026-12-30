@@ -1,5 +1,5 @@
 mod stream;
-pub use stream::{Disclosure, JsonFormat};
+pub use stream::{Disclosure, JsonFormat, ReportFailure, ReviewMode, REPORT_SCHEMA_VERSION};
 
 use std::fmt::Write;
 

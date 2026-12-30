@@ -3,7 +3,10 @@ pub mod privacy;
 mod report;
 mod scanner;
 
-pub use report::{render_report, Disclosure, JsonFormat, OutputFormat};
+pub use report::{
+    render_report, Disclosure, JsonFormat, OutputFormat, ReportFailure, ReviewMode,
+    REPORT_SCHEMA_VERSION,
+};
 pub use scanner::{
     default_scanner::{
         CompiledScanner, FixedScore, ReconciledEvidence, ScannerBuilder, ScorePolicy, V2Assessment,

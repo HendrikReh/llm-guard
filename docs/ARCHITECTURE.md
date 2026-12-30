@@ -131,6 +131,8 @@ The [JSON writer](../crates/llm-guard-core/src/report/stream.rs) takes the resul
 
 Standard and minimal scans skip masking and window extraction. Masked scans filter the input once before slicing the retained spans. The CLI writes borrowed rows to a buffered output stream, then flushes once per report. Tail still reads whole snapshots. The WASM boundary returns a string to JavaScript. Provider review has its own input preparation and sharing controls.
 
+The [scan report contract](USAGE.md#scan-report-v1-in-source-builds) separates local assessment from the review requirement. The core writer and CLI share `ReviewMode::exit_code`. The CLI tags preparation failures before writing, so it never appends a second failure object to a partially written document. Only a completed local assessment carries a score. If a required verdict is unavailable, the writer puts that assessment under `local` and returns a failed operation at the root.
+
 ## Further Reading
 
 - [ADR 0002 — Workspace Architecture](./ADR/0002-workspace-architecture.md)

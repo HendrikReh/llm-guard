@@ -69,7 +69,12 @@ async function analyze() {
   try {
     const json = await scan(text);
     if (revision !== request) return;
-    const { risk_score, risk_band, findings, breakdown, total_findings, findings_truncated } = JSON.parse(json);
+    const report = JSON.parse(json);
+    if (report.schema_version !== 1 || report.status !== "complete" || report.scoring !== "legacy-v1"
+        || report.provider_status !== "not_requested" || report.exit_code !== {low: 0, medium: 2, high: 3}[report.risk_band]) {
+      throw new Error("Unsupported or incomplete scan report");
+    }
+    const { risk_score, risk_band, findings, breakdown, total_findings, findings_truncated } = report;
     const band = risk_band[0].toUpperCase() + risk_band.slice(1) + " risk";
     const score = number(risk_score);
     byId("score").textContent = score;

@@ -34,7 +34,7 @@ def stage(source, dest, docs):
         elif name.parts[0] == "docs":
             local = Path("files") / name
             copy(target, docs / local)
-        elif name.suffix in (".json", ".toml", ".txt") or name.name == "llm_providers.example.yaml":
+        elif name.suffix in (".json", ".jsonl", ".toml", ".txt") or name.name == "llm_providers.example.yaml":
             local = Path("files") / name
             copy(target, docs / local)
         else:

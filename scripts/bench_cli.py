@@ -67,7 +67,8 @@ def run_case(binary, name, text, source, mode, runs, home):
                 report = json.loads(output)
                 retained = len(report["findings"])
                 count = report["total_findings"]
-                if (report["status"] != "complete"
+                if (report["schema_version"] != 1 or report["status"] != "complete"
+                        or report["exit_code"] != status or report["review"] != "off"
                         or report["retained_findings"] != retained
                         or report["disclosed_findings"] != retained
                         or any("excerpt" in row for row in report["findings"])
@@ -130,7 +131,10 @@ def main():
         excess = b"x" * 1_000_001
         check = subprocess.run([binary, "scan", "--json"], input=excess, capture_output=True,
                                env={"HOME": str(Path(home).resolve())})
-        if check.returncode != 1 or check.stdout or b"exceeds" not in check.stderr:
+        rejection = json.loads(check.stdout)
+        if (check.returncode != 1 or rejection["status"] != "rejected"
+                or rejection["reason"] != "input_limit" or "risk_band" in rejection
+                or b"exceeds" not in check.stderr):
             raise ValueError("input limit regression")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text('{"metadata": ' + json.dumps(metadata) + ', "cases": [\n' +
