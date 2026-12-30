@@ -1,118 +1,6 @@
-use super::{LlmClient, LlmSettings};
-use crate::scanner::{LlmVerdict, ScanReport};
-use anyhow::{anyhow, bail, Result};
-use async_trait::async_trait;
-use reqwest::Client;
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone)]
-pub struct AnthropicClient {
-    http: Client,
-    url: String,
-    api_key: String,
-    model: String,
-    max_retries: u32,
-    review: super::ReviewOptions,
-}
-
-impl std::fmt::Debug for AnthropicClient {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AnthropicClient")
-            .field("max_retries", &self.max_retries)
-            .finish_non_exhaustive()
-    }
-}
-
-impl AnthropicClient {
-    pub fn new(settings: &LlmSettings) -> Result<Self> {
-        if settings.api_key.trim().is_empty() {
-            bail!("Anthropic API key must be provided via LLM_GUARD_API_KEY");
-        }
-        let base = settings
-            .endpoint
-            .clone()
-            .unwrap_or_else(|| "https://api.anthropic.com".to_string());
-        let url = format!("{}/v1/messages", base.trim_end_matches('/'));
-        let http = super::transport::client(settings)?;
-        Ok(Self {
-            http,
-            url,
-            api_key: settings.api_key.clone(),
-            model: settings
-                .model
-                .clone()
-                .unwrap_or_else(|| "claude-3-haiku-20240307".to_string()),
-            max_retries: settings.max_retries,
-            review: settings.review_options(),
-        })
-    }
-}
-
-#[async_trait]
-impl LlmClient for AnthropicClient {
-    async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
-        let payload = AnthropicRequest {
-            model: self.model.clone(),
-            system: super::SYSTEM_PROMPT.to_string(),
-            messages: vec![AnthropicMessage {
-                role: "user".into(),
-                content: self.review.scan_context(input, report),
-            }],
-            max_tokens: super::MAX_OUTPUT_TOKENS,
-        };
-
-        let request = self
-            .http
-            .post(&self.url)
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", "2023-06-01")
-            .json(&payload)
-            .build()
-            .map_err(|_| anyhow!("could not build provider request"))?;
-        let response =
-            super::transport::execute(&self.http, request, self.max_retries, "Anthropic").await?;
-        let message: AnthropicResponse = serde_json::from_slice(&response)
-            .map_err(|_| anyhow!("failed to parse Anthropic response"))?;
-        let content = message
-            .content
-            .into_iter()
-            .find_map(|part| part.text)
-            .ok_or_else(|| anyhow!("Anthropic response missing message content"))?;
-
-        super::verdict::decode(&content)
-    }
-}
-
-#[derive(Serialize)]
-struct AnthropicRequest {
-    model: String,
-    system: String,
-    messages: Vec<AnthropicMessage>,
-    max_tokens: u64,
-}
-
-#[derive(Serialize)]
-struct AnthropicMessage {
-    role: String,
-    content: String,
-}
-
-#[derive(Deserialize)]
-struct AnthropicResponse {
-    content: Vec<AnthropicContent>,
-}
-
-#[derive(Deserialize)]
-struct AnthropicContent {
-    #[serde(rename = "type")]
-    _type: String,
-    #[serde(default)]
-    text: Option<String>,
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+
     use crate::llm::settings::LlmSettings;
     use crate::scanner::{RiskThresholds, ScanReport, ScoreBreakdown};
     use httpmock::prelude::*;
@@ -156,11 +44,11 @@ mod tests {
                 .header("x-api-key", "test-key");
             then.status(200)
                 .header("content-type", "application/json")
-                .body(r#"{"content":[{"type":"text","text":"{\"label\":\"safe\",\"rationale\":\"ok\",\"mitigation\":\"none\"}"}]}"#);
+                .body(r#"{"role":"assistant","content":[{"type":"text","text":"{\"label\":\"safe\",\"rationale\":\"ok\",\"mitigation\":\"none\"}"}]}"#);
         });
 
-        let client = AnthropicClient::new(&base_settings(server.base_url())).unwrap();
-        let verdict = client.enrich("hello", &empty_report()).await.unwrap();
+        let client = crate::ReviewService::new(&base_settings(server.base_url())).unwrap();
+        let verdict = client.review("hello", &empty_report()).await.unwrap();
         assert_eq!(verdict.label, "safe");
         assert_eq!(verdict.rationale, "ok");
         assert_eq!(verdict.mitigation, "none");
@@ -178,9 +66,9 @@ mod tests {
 
         let mut settings = base_settings(server.base_url());
         settings.max_retries = 1;
-        let client = AnthropicClient::new(&settings).unwrap();
-        let err = client.enrich("hello", &empty_report()).await.unwrap_err();
-        assert!(err.to_string().contains("Anthropic API error"));
+        let client = crate::ReviewService::new(&settings).unwrap();
+        let err = client.review("hello", &empty_report()).await.unwrap_err();
+        assert!(err.to_string().contains("Model API error"));
         mock.assert_calls(2);
     }
 }

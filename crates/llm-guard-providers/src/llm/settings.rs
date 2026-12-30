@@ -209,7 +209,7 @@ mod tests {
 
     #[test]
     fn debug_omits_credentials_and_free_text() {
-        use crate::llm::{AnthropicClient, AzureOpenAiClient, GeminiClient};
+        use crate::ReviewService;
 
         let settings = LlmSettings::from_map(HashMap::from([
             (LlmSettings::PROVIDER_ENV.into(), "azure".into()),
@@ -221,16 +221,13 @@ mod tests {
             ),
         ]))
         .unwrap();
-        let anthropic = AnthropicClient::new(&settings).unwrap();
-        let azure = AzureOpenAiClient::new(&settings).unwrap();
-        let gemini = GeminiClient::new(&settings).unwrap();
-        for value in [
-            &settings as &dyn std::fmt::Debug,
-            &anthropic,
-            &azure,
-            &gemini,
-        ] {
-            assert!(!format!("{value:#?}").contains("sentinel"));
+        for provider in ["azure", "anthropic", "gemini", "openai", "openrouter"] {
+            let config = LlmSettings {
+                provider: provider.into(),
+                ..settings.clone()
+            };
+            let service = ReviewService::new(&config).unwrap();
+            assert!(!format!("{config:#?} {service:#?}").contains("sentinel"));
         }
     }
 

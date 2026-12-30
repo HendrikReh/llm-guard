@@ -73,7 +73,7 @@ Source builds expose scanner and report types through the crate root. After migr
 | `scanner::default_scanner::DefaultScanner` and optional `prepare().await` | `llm_guard_core::CompiledScanner::bundled()?` or `CompiledScanner::builder().build(&rules)?` |
 | Async `RuleRepository`, `Scanner::scan` | `FileRuleRepository::load()?` or a caller-owned slice, then `scanner.scan(text)?` |
 | `report::render_report` | `llm_guard_core::render_report` |
-| Unused `VerdictProvider` | `llm_guard_providers::LlmClient` in the native application |
+| Unused `VerdictProvider` | `llm_guard_providers::ReviewService` in the native application |
 
 Run `cargo run --locked -p llm-guard-core --example extend` for the [downstream example](../crates/llm-guard-core/examples/extend.rs). A trusted `Detector` replaces one named rule’s matcher and emits nonempty, ordered, non-overlapping byte spans. Invalid spans, duplicate bindings and missing IDs fail explicitly. Reload preserves bindings. A `ScoringStrategy` derives a checked final score from the complete breakdown. The configured thresholds map that score to the band. The breakdown still describes the built-in contributions and its own score method returns the baseline. Extensions are trusted in-process Rust code and must bound their own work.
 
@@ -81,6 +81,12 @@ Explicit v1 scans attach an optional `pack` identity to `ScanReport`. Prefer con
 
 ## Provider requests in source builds
 
-Use `ReviewService::new(&settings)?` and `prepare` for inspection or `review` for an explicitly authorized request. `PreparedReview::prepare` and `build_client` delegate to this service. The offline provider has no outgoing request. The older standalone Azure and Anthropic client types remain compatibility APIs. Prefer the service to use identical requests in both applications.
+Use `ReviewService::new(&settings)?` and `prepare` for inspection or `review` for an explicitly authorized request. `PreparedReview::prepare` remains a convenience method. The offline provider has no outgoing request.
+
+This pre-1.0 change removes the `LlmClient` trait, `build_client` and the public standalone clients. Replace `client.enrich(text, &report).await` with `service.review(text, &report).await`. Replace `NoopLlmClient::verdict()` with `ReviewService::offline_verdict()`. The compatibility module still re-exports shared reports and the service. Existing custom clients must use an application-owned interface.
+
+Choose the profile explicitly. OpenAI uses Responses. For the former `OpenAiClient` chat protocol use a matching OpenRouter, Ollama, oMLX or Hermes profile and verify the endpoint and auth before sending. Gemini uses GenerateContent. Anthropic and Azure now use the same prepared requests as Inspector, including the configured API version, token limit and strict assistant role validation. Set the Azure deployment explicitly. Check model defaults and inspect the sealed request before switching. HTTP failures from these two adapters now use the generic Model diagnostic.
+
+The provider crate drops its direct `async-trait` dependency. Other dependencies can still pull it in. Rig stays for typed conversion under the [comparison decision](ADR/0007-provider-boundaries.md).
 
 Every live adapter requests at most 200 output tokens. Gemini now explicitly sets this field. Responses are capped at 1 MiB. The verdict must be a complete JSON object, optionally inside one closed code fence, containing only `label`, `rationale` and `mitigation`. Labels are case sensitive. Each explanation field requires 1–4,096 UTF-8 bytes with non-whitespace content. Only line feeds and tabs are permitted control characters. JSON5, automatic repair of truncated JSON and synthesized unknown verdicts have been removed from the review pipeline. A failed review leaves the local assessment intact.

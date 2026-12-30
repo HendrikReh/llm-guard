@@ -4216,7 +4216,6 @@ name = "llm-guard-providers"
 version = "0.10.0"
 dependencies = [
  "anyhow",
- "async-trait",
  "llm-guard-core",
  "llm-guard-credentials",
  "reqwest",

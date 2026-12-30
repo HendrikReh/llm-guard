@@ -1,134 +1,7 @@
-use super::{LlmClient, LlmSettings};
-use crate::scanner::{LlmVerdict, ScanReport};
-use anyhow::{anyhow, bail, Result};
-use async_trait::async_trait;
-use reqwest::Client;
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone)]
-pub struct AzureOpenAiClient {
-    http: Client,
-    url: String,
-    api_key: String,
-    max_retries: u32,
-    review: super::ReviewOptions,
-}
-
-impl std::fmt::Debug for AzureOpenAiClient {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AzureOpenAiClient")
-            .field("max_retries", &self.max_retries)
-            .finish_non_exhaustive()
-    }
-}
-
-impl AzureOpenAiClient {
-    pub fn new(settings: &LlmSettings) -> Result<Self> {
-        if settings.api_key.trim().is_empty() {
-            bail!("Azure OpenAI API key must be provided via LLM_GUARD_API_KEY");
-        }
-        let endpoint = settings
-            .endpoint
-            .clone()
-            .ok_or_else(|| anyhow!("LLM_GUARD_ENDPOINT must be set for azure provider"))?;
-        let deployment = settings.model.clone().ok_or_else(|| {
-            anyhow!("LLM_GUARD_MODEL must contain the deployment name for azure provider")
-        })?;
-        let api_version = settings
-            .api_version
-            .clone()
-            .unwrap_or_else(|| "2024-02-15-preview".to_string());
-
-        let url = format!(
-            "{}/openai/deployments/{}/chat/completions?api-version={}",
-            endpoint.trim_end_matches('/'),
-            deployment,
-            api_version
-        );
-
-        let http = super::transport::client(settings)?;
-        Ok(Self {
-            http,
-            url,
-            api_key: settings.api_key.clone(),
-            max_retries: settings.max_retries,
-            review: settings.review_options(),
-        })
-    }
-}
-
-#[async_trait]
-impl LlmClient for AzureOpenAiClient {
-    async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
-        let payload = ChatCompletionRequest {
-            messages: vec![
-                ChatMessage {
-                    role: "system".into(),
-                    content: super::SYSTEM_PROMPT.into(),
-                },
-                ChatMessage {
-                    role: "user".into(),
-                    content: self.review.scan_context(input, report),
-                },
-            ],
-            temperature: 0.1,
-            max_tokens: super::MAX_OUTPUT_TOKENS,
-        };
-
-        let request = self
-            .http
-            .post(&self.url)
-            .header("api-key", &self.api_key)
-            .json(&payload)
-            .build()
-            .map_err(|_| anyhow!("could not build provider request"))?;
-        let response =
-            super::transport::execute(&self.http, request, self.max_retries, "Azure OpenAI")
-                .await?;
-        let chat: ChatCompletionResponse = serde_json::from_slice(&response)
-            .map_err(|_| anyhow!("failed to parse Azure OpenAI response"))?;
-        let content = chat
-            .choices
-            .into_iter()
-            .find_map(|choice| choice.message.content)
-            .ok_or_else(|| anyhow!("Azure OpenAI response missing message content"))?;
-
-        super::verdict::decode(&content)
-    }
-}
-
-#[derive(Serialize)]
-struct ChatCompletionRequest {
-    messages: Vec<ChatMessage>,
-    temperature: f32,
-    max_tokens: u64,
-}
-
-#[derive(Serialize)]
-struct ChatMessage {
-    role: String,
-    content: String,
-}
-
-#[derive(Deserialize)]
-struct ChatCompletionResponse {
-    choices: Vec<ChatChoice>,
-}
-
-#[derive(Deserialize)]
-struct ChatChoice {
-    message: ChatResponseMessage,
-}
-
-#[derive(Deserialize)]
-struct ChatResponseMessage {
-    content: Option<String>,
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::scanner::{RiskThresholds, ScanReport, ScoreBreakdown};
+    use crate::LlmSettings;
     use httpmock::prelude::*;
 
     fn base_settings(url: String) -> LlmSettings {
@@ -171,11 +44,11 @@ mod tests {
                 .header("api-key", "test-key");
             then.status(200)
                 .header("content-type", "application/json")
-                .body(r#"{"choices":[{"message":{"content":"{\"label\":\"safe\",\"rationale\":\"ok\",\"mitigation\":\"none\"}"}}]}"#);
+                .body(r#"{"choices":[{"message":{"role":"assistant","content":"{\"label\":\"safe\",\"rationale\":\"ok\",\"mitigation\":\"none\"}"}}]}"#);
         });
 
-        let client = AzureOpenAiClient::new(&base_settings(server.base_url())).unwrap();
-        let verdict = client.enrich("hello", &empty_report()).await.unwrap();
+        let client = crate::ReviewService::new(&base_settings(server.base_url())).unwrap();
+        let verdict = client.review("hello", &empty_report()).await.unwrap();
         assert_eq!(verdict.label, "safe");
         mock.assert();
     }
@@ -193,9 +66,9 @@ mod tests {
 
         let mut settings = base_settings(server.base_url());
         settings.max_retries = 1;
-        let client = AzureOpenAiClient::new(&settings).unwrap();
-        let err = client.enrich("hello", &empty_report()).await.unwrap_err();
-        assert!(err.to_string().contains("Azure OpenAI API error"));
+        let client = crate::ReviewService::new(&settings).unwrap();
+        let err = client.review("hello", &empty_report()).await.unwrap_err();
+        assert!(err.to_string().contains("Model API error"));
         mock.assert_calls(2);
     }
 }

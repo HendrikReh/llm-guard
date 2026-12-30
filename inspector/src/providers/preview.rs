@@ -434,7 +434,7 @@ impl Inspector {
                         } else {
                             this.providers.invalidate();
                             this.providers.verdict =
-                                Some(llm_guard_providers::NoopLlmClient::verdict());
+                                Some(llm_guard_providers::ReviewService::offline_verdict());
                             this.error = None;
                             cx.notify();
                         }

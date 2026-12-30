@@ -1,4 +1,7 @@
+#[cfg(test)]
 mod anthropic;
+#[cfg(test)]
+mod azure;
 mod capabilities;
 mod service;
 mod verdict;
@@ -7,7 +10,6 @@ pub use capabilities::{
     MAX_OUTPUT_TOKENS,
 };
 pub use service::ReviewService;
-mod azure;
 mod gemini;
 mod openai;
 mod profiles;
@@ -17,50 +19,14 @@ mod settings;
 mod transport;
 
 use anyhow::{bail, Result};
-use async_trait::async_trait;
 use review::ReviewOptions;
 
-use crate::scanner::{LlmVerdict, ScanReport};
+#[cfg(test)]
+use crate::scanner::ScanReport;
 
-pub use anthropic::AnthropicClient;
-pub use azure::AzureOpenAiClient;
-pub use gemini::GeminiClient;
-pub use openai::OpenAiClient;
 pub use profiles::{ProviderProfile, ProviderProfiles};
 pub use review::{PreparedReview, ReviewData, ReviewFinding};
 pub use settings::LlmSettings;
-
-/// Client abstraction for invoking large language models to enrich scan results.
-#[async_trait]
-pub trait LlmClient: Send + Sync {
-    /// Produce a verdict/rationale given the original input and heuristic scan report.
-    async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict>;
-}
-
-/// Placeholder implementation used until a concrete adapter is wired in.
-#[derive(Debug, Default, Clone)]
-pub struct NoopLlmClient;
-
-impl NoopLlmClient {
-    pub fn verdict() -> LlmVerdict {
-        LlmVerdict {
-            label: "unavailable".into(),
-            rationale: "LLM adapter not configured; returning heuristic-only verdict.".into(),
-            mitigation: "Configure Phase 6 LLM client to receive enriched guidance.".into(),
-        }
-    }
-}
-
-#[async_trait]
-impl LlmClient for NoopLlmClient {
-    async fn enrich(&self, _input: &str, _report: &ScanReport) -> Result<LlmVerdict> {
-        Ok(Self::verdict())
-    }
-}
-
-pub fn build_client(settings: &LlmSettings) -> Result<Box<dyn LlmClient>> {
-    Ok(Box::new(ReviewService::new(settings)?))
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderKind {

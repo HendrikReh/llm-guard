@@ -1,13 +1,12 @@
+use super::LlmSettings;
 use super::{review::ReviewFormat, PreparedReview, ReviewData, SYSTEM_PROMPT};
-use super::{LlmClient, LlmSettings};
-use crate::scanner::{LlmVerdict, ScanReport};
+use crate::scanner::LlmVerdict;
 use anyhow::{anyhow, bail, Context, Result};
-use async_trait::async_trait;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone)]
-pub struct OpenAiClient {
+pub(super) struct OpenAiClient {
     auth: super::Authentication,
     http: Client,
     url: String,
@@ -18,7 +17,7 @@ pub struct OpenAiClient {
 }
 
 impl OpenAiClient {
-    pub fn new(settings: &LlmSettings) -> Result<Self> {
+    pub(super) fn new(settings: &LlmSettings) -> Result<Self> {
         let kind = settings.provider_kind()?;
         if settings.api_key.trim().is_empty() && !kind.key_optional() {
             bail!("API key required for {}", settings.provider);
@@ -88,13 +87,6 @@ pub(super) fn encode(model: &str, context: String) -> Result<String> {
     Ok(serde_json::to_string_pretty(&payload)?)
 }
 
-#[async_trait]
-impl LlmClient for OpenAiClient {
-    async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
-        self.prepare(self.review.data(input, report))?.send().await
-    }
-}
-
 pub(super) fn decode(response: &[u8]) -> Result<LlmVerdict> {
     let chat: ChatCompletionResponse =
         serde_json::from_slice(response).context("failed to parse OpenAI response")?;
@@ -148,14 +140,13 @@ struct ChatResponseMessage {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::llm::settings::LlmSettings;
     use crate::scanner::{RiskThresholds, ScanReport, ScoreBreakdown};
     use httpmock::prelude::*;
 
     fn base_settings(url: String) -> LlmSettings {
         LlmSettings {
-            provider: "openai".into(),
+            provider: "openrouter".into(),
             api_key: "test-key".into(),
             endpoint: Some(url),
             model: Some("gpt-test".into()),
@@ -221,8 +212,8 @@ mod tests {
             cfg.provider = provider.into();
             cfg.model = Some("test/model".into());
             cfg.api_key = key.into();
-            let client = crate::build_client(&cfg).unwrap();
-            let result = client.enrich("example", &empty_report()).await.unwrap();
+            let client = crate::ReviewService::new(&cfg).unwrap();
+            let result = client.review("example", &empty_report()).await.unwrap();
             assert_eq!(result.label, "safe");
             mock.assert_calls(1);
         }
@@ -244,8 +235,8 @@ mod tests {
             let mut settings = base_settings(server.base_url());
             settings.provider = "openrouter".into();
             settings.max_retries = 2;
-            let client = crate::build_client(&settings).unwrap();
-            assert!(client.enrich("hello", &empty_report()).await.is_err());
+            let client = crate::ReviewService::new(&settings).unwrap();
+            assert!(client.review("hello", &empty_report()).await.is_err());
             mock.assert_calls(1);
             target.assert_calls(0);
         }
@@ -264,8 +255,8 @@ mod tests {
                 .body(r#"{"choices":[{"message":{"content":"{\"label\":\"safe\",\"rationale\":\"ok\",\"mitigation\":\"none\"}"}}]}"#);
         });
 
-        let client = OpenAiClient::new(&base_settings(server.base_url())).unwrap();
-        let verdict = client.enrich("hello", &empty_report()).await.unwrap();
+        let client = crate::ReviewService::new(&base_settings(server.base_url())).unwrap();
+        let verdict = client.review("hello", &empty_report()).await.unwrap();
         assert_eq!(verdict.label, "safe");
         assert_eq!(verdict.rationale, "ok");
         assert_eq!(verdict.mitigation, "none");
@@ -283,8 +274,8 @@ mod tests {
 
         let mut settings = base_settings(server.base_url());
         settings.max_retries = 1;
-        let client = OpenAiClient::new(&settings).unwrap();
-        let err = client.enrich("hello", &empty_report()).await.unwrap_err();
+        let client = crate::ReviewService::new(&settings).unwrap();
+        let err = client.review("hello", &empty_report()).await.unwrap_err();
         assert!(err.to_string().contains("Chat completions API error"));
         mock.assert_calls(2);
     }

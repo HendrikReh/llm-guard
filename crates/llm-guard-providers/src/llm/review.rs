@@ -42,6 +42,7 @@ impl LlmSettings {
 }
 
 impl ReviewOptions {
+    #[cfg(test)]
     pub(super) fn scan_context(self, input: &str, report: &ScanReport) -> String {
         self.data(input, report).json(self.include_scan_details)
     }
@@ -639,9 +640,9 @@ mod tests {
                     });
                 then.status(200).json_body(response.clone());
             });
-            crate::llm::build_client(&capped)
+            crate::llm::ReviewService::new(&capped)
                 .unwrap()
-                .enrich("CLI summary", &report())
+                .review("CLI summary", &report())
                 .await
                 .unwrap();
             summary.assert_calls(1);
@@ -657,9 +658,9 @@ mod tests {
                     });
                 then.status(200).json_body(response);
             });
-            let client = crate::llm::build_client(&private).unwrap();
+            let client = crate::llm::ReviewService::new(&private).unwrap();
             client
-                .enrich("private excerptOUTSIDE", &report())
+                .review("private excerptOUTSIDE", &report())
                 .await
                 .unwrap_or_else(|e| panic!("CLI {provider} {e:?}"));
             cli.assert_calls(1);

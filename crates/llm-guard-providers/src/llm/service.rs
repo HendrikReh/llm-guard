@@ -1,11 +1,10 @@
 //! The common preparation boundary for the CLI and Inspector.
 use super::{
-    rig_adapter::RigLlmClient, transport, GeminiClient, LlmClient, LlmSettings, NoopLlmClient,
-    OpenAiClient, PreparedReview, Protocol, ReviewOptions,
+    gemini::GeminiClient, openai::OpenAiClient, rig_adapter::RigLlmClient, transport, LlmSettings,
+    PreparedReview, Protocol, ReviewOptions,
 };
 use crate::scanner::{LlmVerdict, ScanReport};
 use anyhow::{bail, ensure, Result};
-use async_trait::async_trait;
 
 enum Adapter {
     Offline,
@@ -57,14 +56,22 @@ impl ReviewService {
     pub async fn review(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
         match self.prepare(input, report)? {
             Some(request) => request.send().await,
-            None => Ok(NoopLlmClient::verdict()),
+            None => Ok(Self::offline_verdict()),
+        }
+    }
+
+    /// Result for the explicit offline profile. No data leaves this process.
+    pub fn offline_verdict() -> LlmVerdict {
+        LlmVerdict {
+            label: "unavailable".into(),
+            rationale: "LLM adapter not configured; returning heuristic-only verdict.".into(),
+            mitigation: "Configure Phase 6 LLM client to receive enriched guidance.".into(),
         }
     }
 }
 
-#[async_trait]
-impl LlmClient for ReviewService {
-    async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
-        self.review(input, report).await
+impl std::fmt::Debug for ReviewService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReviewService").finish_non_exhaustive()
     }
 }

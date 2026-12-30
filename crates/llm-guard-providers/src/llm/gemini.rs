@@ -1,13 +1,12 @@
+use super::LlmSettings;
 use super::{review::ReviewFormat, PreparedReview, ReviewData, SYSTEM_PROMPT};
-use super::{LlmClient, LlmSettings};
-use crate::scanner::{LlmVerdict, ScanReport};
+use crate::scanner::LlmVerdict;
 use anyhow::{anyhow, bail, Context, Result};
-use async_trait::async_trait;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone)]
-pub struct GeminiClient {
+pub(super) struct GeminiClient {
     http: Client,
     url: String,
     model: String,
@@ -25,7 +24,7 @@ impl std::fmt::Debug for GeminiClient {
 }
 
 impl GeminiClient {
-    pub fn new(settings: &LlmSettings) -> Result<Self> {
+    pub(super) fn new(settings: &LlmSettings) -> Result<Self> {
         if settings.api_key.trim().is_empty() {
             bail!("Gemini API key must be provided via LLM_GUARD_API_KEY");
         }
@@ -91,13 +90,6 @@ pub(super) fn encode(context: String) -> Result<String> {
         }),
     };
     Ok(serde_json::to_string_pretty(&payload)?)
-}
-
-#[async_trait]
-impl LlmClient for GeminiClient {
-    async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
-        self.prepare(self.review.data(input, report))?.send().await
-    }
 }
 
 pub(super) fn decode(response: &[u8]) -> Result<LlmVerdict> {
@@ -179,7 +171,6 @@ struct GeminiResponsePart {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::llm::settings::LlmSettings;
     use crate::scanner::{RiskThresholds, ScanReport, ScoreBreakdown};
     use httpmock::prelude::*;
@@ -238,8 +229,8 @@ mod tests {
                 }));
         });
 
-        let client = GeminiClient::new(&base_settings(server.base_url())).unwrap();
-        let verdict = client.enrich("hello", &empty_report()).await.unwrap();
+        let client = crate::ReviewService::new(&base_settings(server.base_url())).unwrap();
+        let verdict = client.review("hello", &empty_report()).await.unwrap();
         assert_eq!(verdict.label, "safe");
         assert_eq!(verdict.rationale, "ok");
         assert_eq!(verdict.mitigation, "none");
@@ -259,8 +250,8 @@ mod tests {
 
         let mut settings = base_settings(server.base_url());
         settings.max_retries = 1;
-        let client = GeminiClient::new(&settings).unwrap();
-        let err = client.enrich("hello", &empty_report()).await.unwrap_err();
+        let client = crate::ReviewService::new(&settings).unwrap();
+        let err = client.review("hello", &empty_report()).await.unwrap_err();
         assert!(err.to_string().contains("Gemini API error"));
         mock.assert_calls(2);
     }

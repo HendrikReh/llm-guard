@@ -61,12 +61,12 @@ fn destination_and_policy_limits() {
     assert!(invalid.settings().is_err());
     let mut config = test_settings(profile("openai", "https://example.org"));
     config.endpoint = Some("http://example.org".into());
-    assert!(build_client(&config).is_err());
+    assert!(ReviewService::new(&config).is_err());
     assert!(PreparedReview::prepare(&config, "", &report()).is_err());
-    assert!(GeminiClient::new(&config).is_err());
-    assert!(AnthropicClient::new(&config).is_err());
-    assert!(AzureOpenAiClient::new(&config).is_err());
-    assert!(OpenAiClient::new(&config).is_err());
+    for provider in ["gemini", "anthropic", "azure", "openrouter"] {
+        config.provider = provider.into();
+        assert!(ReviewService::new(&config).is_err());
+    }
 }
 
 #[tokio::test]
@@ -84,8 +84,8 @@ async fn redirects_and_rejected_credentials_are_never_replayed() {
                 then.status(status).header("Location", "/forwarded");
             });
             let settings = test_settings(profile(provider, &server.base_url()));
-            let client = build_client(&settings).unwrap();
-            assert!(client.enrich("ordinary", &report()).await.is_err());
+            let client = ReviewService::new(&settings).unwrap();
+            assert!(client.review("ordinary", &report()).await.is_err());
             failed.assert_calls(1);
             redirect.assert_calls(0);
         }
@@ -117,9 +117,9 @@ async fn bounded_chunked_response_without_content_length() {
         let _ = stream.write_all(b"0\r\n\r\n");
     });
     let config = test_settings(profile("gemini", &url));
-    let error = build_client(&config)
+    let error = ReviewService::new(&config)
         .unwrap()
-        .enrich("ordinary", &report())
+        .review("ordinary", &report())
         .await
         .unwrap_err();
     task.join().unwrap();
@@ -135,9 +135,9 @@ async fn timeout_and_agent_retry_budget() {
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let mut config = test_settings(profile("hermes", &endpoint));
     config.timeout_secs = Some(1);
-    let error = build_client(&config)
+    let error = ReviewService::new(&config)
         .unwrap()
-        .enrich("ordinary", &report())
+        .review("ordinary", &report())
         .await
         .unwrap_err();
     assert!(error.to_string().contains("timed out"));
@@ -154,9 +154,9 @@ async fn timeout_and_agent_retry_budget() {
         then.status(503);
     });
     config.max_retries = 2;
-    assert!(build_client(&config)
+    assert!(ReviewService::new(&config)
         .unwrap()
-        .enrich("ordinary", &report())
+        .review("ordinary", &report())
         .await
         .is_err());
     failure.assert_calls(3);
@@ -173,9 +173,9 @@ fn private_http_exception_is_scoped_to_the_saved_literal() {
         let mut local = profile("ollama", base);
         local.allow_private_http = Some(true);
         let mut settings = local.settings().unwrap();
-        build_client(&settings).unwrap();
+        ReviewService::new(&settings).unwrap();
         settings.endpoint = Some("http://10.1.2.3".into());
-        assert!(build_client(&settings).is_err());
+        assert!(ReviewService::new(&settings).is_err());
     }
     for base in [
         "http://example.org",
@@ -198,9 +198,9 @@ async fn declared_large_response_is_rejected_before_decode() {
         then.status(200).body(vec![b' '; 1024 * 1024 + 1]);
     });
     let config = test_settings(profile("openai", &server.base_url()));
-    let error = build_client(&config)
+    let error = ReviewService::new(&config)
         .unwrap()
-        .enrich("ordinary", &report())
+        .review("ordinary", &report())
         .await
         .unwrap_err();
     assert!(error.to_string().contains("1 MiB"));
@@ -220,9 +220,9 @@ async fn exact_limit_is_accepted() {
         then.status(200).body(body);
     });
     let config = test_settings(profile("gemini", &server.base_url()));
-    let verdict = build_client(&config)
+    let verdict = ReviewService::new(&config)
         .unwrap()
-        .enrich("ordinary", &report())
+        .review("ordinary", &report())
         .await
         .unwrap();
     assert_eq!(verdict.label, "safe");

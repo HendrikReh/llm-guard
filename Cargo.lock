@@ -1147,7 +1147,6 @@ name = "llm-guard-providers"
 version = "0.10.0"
 dependencies = [
  "anyhow",
- "async-trait",
  "httpmock",
  "llm-guard-core",
  "llm-guard-credentials",
