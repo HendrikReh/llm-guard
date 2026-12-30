@@ -21,3 +21,9 @@ Candidate v2 groups reconciled evidence by family, orders contributions by desce
 A top-100 display heap alone cannot implement this score. Reconcile all evidence and aggregate independently of display, using bounded state or declaring the scan incomplete. Materialize excerpts only for retained hits. Test against an exhaustive reference at several caps, including high-weight hits late in the input. Preserve explanation totals even when individual rows are omitted.
 
 Require reproducibility, monotonicity for added positive independent evidence, case equivalence where declared, padding invariance, permutation invariance, stable ties and safe saturation. Preserve the legacy policy for replay. A version change requires migration examples and explicit approval of measured outcomes.
+
+## Candidate evidence in source builds
+
+Call `CompiledScanner::reconcile(input, |e| { ... })?` for a pre-score stream. Consume `e.winner` once and retain `e.suppressed` for attribution. Discard partial state on error. Groups arrive by end byte, start byte and family. Rule rank uses descending weight and then ascending ID. The stream includes overlapping keywords, preserves regex and custom detector match semantics and skips empty regex hits. It does not normalize the input. The merge buffers one end offset at a time, bounded by the enabled rule count even with a zero display cap.
+
+With the bundled case-sensitive keywords, both initial capitals and lowercase yield INSTR_IGNORE as the winner for the opening example. Only lowercase additionally attributes INSTR_OVERRIDE. Declaring ASCII-insensitive keywords makes both sets identical. Unrelated trailing spaces leave evidence unchanged. The separate `scan` method still runs the legacy matcher and length-scaled score until a scoring version passes evaluation.

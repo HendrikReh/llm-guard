@@ -5,6 +5,8 @@ use std::sync::Arc;
 #[cfg(any(test, feature = "bench-internals"))]
 use std::{cmp::Ordering, collections::BTreeMap};
 mod evidence;
+mod reconcile;
+pub use reconcile::ReconciledEvidence;
 
 use aho_corasick::AhoCorasick;
 

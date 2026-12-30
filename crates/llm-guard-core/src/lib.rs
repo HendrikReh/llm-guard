@@ -5,7 +5,7 @@ mod scanner;
 
 pub use report::{render_report, OutputFormat};
 pub use scanner::{
-    default_scanner::{CompiledScanner, ScannerBuilder},
+    default_scanner::{CompiledScanner, ReconciledEvidence, ScannerBuilder},
     file_repository::FileRuleRepository,
     ByteSpan, Detector, EffectivePack, FamilyContribution, Finding, FindingLimit,
     FindingValidationError, InputLimit, InvalidValue, LlmVerdict, PackError, PackIdentity,

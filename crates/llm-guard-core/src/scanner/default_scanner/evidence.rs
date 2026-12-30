@@ -29,32 +29,7 @@ impl CompiledRules {
         input: &str,
         cap: usize,
     ) -> Result<Evidence<'a>, ScanError> {
-        let mut streams: Vec<Cursor<'_>> = Vec::new();
-        if let Some(ac) = &self.keywords {
-            streams.push(Box::new(
-                ac.find_iter(input)
-                    .map(|m| (m.pattern().as_usize(), (m.start(), m.end()))),
-            ));
-        }
-        for (regex, index) in &self.patterns {
-            streams.push(Box::new(
-                regex
-                    .find_iter(input)
-                    .filter(|m| !m.is_empty())
-                    .map(move |m| (*index, (m.start(), m.end()))),
-            ));
-        }
-
-        for ((_, detector), &index) in self.bindings.iter().zip(&self.custom) {
-            let mut end = 0;
-            streams.push(Box::new(detector.matches(input)?.map(move |span| {
-                // Invalid spans are rejected by the same check as built-in hits.
-                let valid = span.0 >= end;
-                end = span.1;
-                (index, if valid { span } else { (0, 0) })
-            })));
-        }
-
+        let mut streams = self.cursors(input, false)?;
         // All iterators are nonoverlapping and advance in start order. Keep
         // just one pending hit per iterator, including the shared keyword cursor.
         let mut ready = BinaryHeap::new();
@@ -96,6 +71,44 @@ impl CompiledRules {
             advance(&mut streams[source], source, &mut ready);
         }
         Ok(result)
+    }
+
+    // Overlapping keyword matches are ordered by end offset. Regex and custom
+    // cursors are individually non-overlapping, so both merge orders work.
+    pub(super) fn cursors<'a>(
+        &'a self,
+        input: &'a str,
+        overlaps: bool,
+    ) -> Result<Vec<Cursor<'a>>, ScanError> {
+        let mut streams: Vec<Cursor<'_>> = Vec::new();
+        if let Some(ac) = &self.keywords {
+            let hit = |m: aho_corasick::Match| (m.pattern().as_usize(), (m.start(), m.end()));
+            if overlaps {
+                streams.push(Box::new(ac.find_overlapping_iter(input).map(hit)));
+            } else {
+                streams.push(Box::new(ac.find_iter(input).map(hit)));
+            }
+        }
+        for (regex, index) in &self.patterns {
+            streams.push(Box::new(
+                regex
+                    .find_iter(input)
+                    .filter(|m| !m.is_empty())
+                    .map(move |m| (*index, (m.start(), m.end()))),
+            ));
+        }
+
+        for ((_, detector), &index) in self.bindings.iter().zip(&self.custom) {
+            let mut end = 0;
+            streams.push(Box::new(detector.matches(input)?.map(move |span| {
+                // Invalid spans are rejected by the same check as built-in hits.
+                let valid = span.0 >= end;
+                end = span.1;
+                (index, if valid { span } else { (0, 0) })
+            })));
+        }
+
+        Ok(streams)
     }
 }
 impl Evidence<'_> {
