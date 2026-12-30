@@ -1,4 +1,6 @@
-default: fmt lint test
+# Show available recipes without running a build.
+default:
+    @just --list
 
 fmt:
 	cargo fmt
@@ -21,3 +23,35 @@ audit:
 
 deny:
 	cargo deny
+
+
+# Resolve both targets from this checkout even if invoked in a subdirectory.
+root_target := justfile_directory() / "target"
+inspector_target := justfile_directory() / "inspector" / "target"
+
+# Check the workspace and the standalone Inspector.
+check-local:
+    CARGO_TARGET_DIR="{{root_target}}" cargo check --locked --workspace --all-targets --all-features
+    CARGO_TARGET_DIR="{{inspector_target}}" cargo check --locked --manifest-path inspector/Cargo.toml --all-targets
+
+# Deny warnings in both workspaces.
+clippy-local:
+    CARGO_TARGET_DIR="{{root_target}}" cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+    CARGO_TARGET_DIR="{{inspector_target}}" cargo clippy --locked --manifest-path inspector/Cargo.toml --all-targets -- -D warnings
+
+# Include loopback provider mocks. No live credentials are required.
+test-local:
+    CARGO_TARGET_DIR="{{root_target}}" cargo test --locked --workspace --all-features -- --include-ignored
+    CARGO_TARGET_DIR="{{inspector_target}}" cargo test --locked --manifest-path inspector/Cargo.toml
+
+[private]
+fmt-check-local:
+    cargo fmt --all -- --check
+    cargo fmt --manifest-path inspector/Cargo.toml -- --check
+
+# Run the full local verification sequence.
+verify-local: fmt-check-local check-local clippy-local test-local
+
+# Run Cargo benchmark targets in the workspace.
+bench-local:
+    CARGO_TARGET_DIR="{{root_target}}" cargo bench --locked --workspace --all-features --benches

@@ -26,16 +26,6 @@ At each PR, verify formatting, lint, locked builds, tests, relevant UI and brows
 
 ## Verification
 
-Use the project's `*-local` recipes when available. Until added, run from the worktree root with isolated targets.
-
-```sh
-export CARGO_TARGET_DIR="$PWD/target"
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo test --locked --workspace --all-features -- --include-ignored
-cargo fmt --manifest-path inspector/Cargo.toml -- --check
-CARGO_TARGET_DIR="$PWD/inspector/target" cargo clippy --locked --manifest-path inspector/Cargo.toml --all-targets -- -D warnings
-CARGO_TARGET_DIR="$PWD/inspector/target" cargo test --locked --manifest-path inspector/Cargo.toml
-```
+Run `just verify-local` from the assigned checkout. Use `just check-local`, `just clippy-local` and `just test-local` for focused checks. The recipes scope Cargo output separately to `target/` and `inspector/target/`. See [the testing guide](docs/TESTING_GUIDE.md#worktree-recipes) for direct commands.
 
 The full suite needs local sockets. Use [the testing guide](docs/TESTING_GUIDE.md) for Pages, coverage and packaging. Run appropriate checks for each change and report gaps. Verify links and examples for documentation. Record evaluation and local benchmark evidence for detection and performance changes.

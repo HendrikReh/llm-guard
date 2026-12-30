@@ -52,6 +52,12 @@ This document describes the testing strategy, test execution, and quality assura
 - [Related Documentation](#related-documentation)
 - [Contributing Tests](#contributing-tests)
 
+## Worktree recipes
+
+Run `just` or `just --list` for help without a build. Run `just verify-local` to check formatting, compile, lint and run tests in the root workspace and Inspector. For a single stage use `just check-local`, `just clippy-local` or `just test-local`. Each recipe overrides an inherited `CARGO_TARGET_DIR` with the checkout’s absolute `target/` or `inspector/target/` directory. Inspect the paths without building with `just --dry-run verify-local`.
+
+`just bench-local` runs Cargo benchmark targets in the root workspace. The planned Criterion measurements are tracked separately in [the performance protocol](PERFORMANCE.md). For direct Cargo commands below, set `CARGO_TARGET_DIR="$PWD/target"` from the checkout root and use `CARGO_TARGET_DIR="$PWD/inspector/target"` for Inspector.
+
 ## Test Suite Overview
 
 Run the following checks from the workspace. The full suite includes loopback HTTP mocks and TLS client construction. It needs no live provider credentials. In a restricted environment even client construction can fail on macOS. Report skipped checks and rerun with the necessary local permissions.
