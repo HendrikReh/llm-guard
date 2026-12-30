@@ -4,16 +4,18 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub mod default_scanner;
+mod domain;
+pub use domain::*;
 /// Byte span within the scanned text `(start, end)` where `start <= end`.
 pub mod file_repository;
 
 pub type Span = (usize, usize);
 
 /// Thresholds that map numeric scores into qualitative risk bands.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct RiskThresholds {
-    pub medium: f32,
-    pub high: f32,
+    medium: f32,
+    high: f32,
 }
 
 impl Default for RiskThresholds {
@@ -61,7 +63,7 @@ pub enum RuleKind {
 }
 
 /// Definition of a single detection rule used during scanning.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Rule {
     /// Unique identifier (namespaced, e.g. `INSTR_OVERRIDE`).
     pub id: String,
@@ -104,12 +106,15 @@ impl Rule {
         if self.id.trim().is_empty() {
             return Err(RuleValidationError::EmptyId);
         }
+        if !domain::valid_id(&self.id) || self.id.starts_with('_') {
+            return Err(RuleValidationError::InvalidId);
+        }
         if self.pattern.is_empty() {
             return Err(RuleValidationError::EmptyPattern {
                 rule_id: self.id.clone(),
             });
         }
-        if !(0.0..=100.0).contains(&self.weight) {
+        if Weight::new(self.weight).is_err() {
             return Err(RuleValidationError::InvalidWeight {
                 rule_id: self.id.clone(),
                 weight: self.weight,
@@ -133,6 +138,8 @@ impl Rule {
 pub enum RuleValidationError {
     #[error("rule id must not be blank")]
     EmptyId,
+    #[error("invalid rule identifier")]
+    InvalidId,
     #[error("rule `{rule_id}` pattern must not be empty")]
     EmptyPattern { rule_id: String },
     #[error("rule `{rule_id}` weight must be within 0.0..=100.0 (got {weight})")]
@@ -142,7 +149,7 @@ pub enum RuleValidationError {
 }
 
 /// A feature triggered during scanning.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Finding {
     pub rule_id: String,
     pub span: Span,
@@ -153,13 +160,16 @@ pub struct Finding {
 impl Finding {
     /// Validate span invariants and score bounds.
     pub fn validate(&self) -> Result<(), FindingValidationError> {
-        if self.span.0 > self.span.1 {
+        if !domain::valid_id(&self.rule_id) || self.rule_id.starts_with('_') {
+            return Err(FindingValidationError::InvalidId);
+        }
+        if ByteSpan::new(self.span).is_err() {
             return Err(FindingValidationError::InvalidSpan {
                 rule_id: self.rule_id.clone(),
                 span: self.span,
             });
         }
-        if !(0.0..=100.0).contains(&self.weight) {
+        if Weight::new(self.weight).is_err() {
             return Err(FindingValidationError::InvalidWeight {
                 rule_id: self.rule_id.clone(),
                 weight: self.weight,
@@ -173,6 +183,8 @@ impl Finding {
 #[derive(Debug, Error, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FindingValidationError {
+    #[error("invalid finding identifier")]
+    InvalidId,
     #[error("finding for rule `{rule_id}` has invalid span ({span:?})")]
     InvalidSpan { rule_id: String, span: Span },
     #[error("finding for rule `{rule_id}` weight must be within 0.0..=100.0 (got {weight})")]
@@ -190,6 +202,7 @@ pub struct LlmVerdict {
 /// End-to-end report produced by the scanner pipeline.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanReport {
+    #[serde(deserialize_with = "domain::score")]
     pub risk_score: f32,
     pub findings: Vec<Finding>,
     pub normalized_len: usize,
@@ -223,7 +236,7 @@ impl ScoreBreakdown {
 }
 
 /// Tunable configuration for the risk scoring heuristic.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct RiskConfig {
     pub thresholds: RiskThresholds,
     pub baseline_chars: usize,
@@ -246,7 +259,7 @@ impl Default for RiskConfig {
 
 impl RiskConfig {
     pub fn length_factor(&self, text_len: usize) -> f32 {
-        if self.baseline_chars == 0 {
+        if self.validate().is_err() {
             return 1.0;
         }
         let raw = text_len as f32 / self.baseline_chars as f32;

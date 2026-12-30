@@ -48,7 +48,11 @@ impl<R: RuleRepository> DefaultScanner<R> {
     }
 
     async fn compile_rules(&self) -> Result<CompiledRules> {
+        self.config.validate()?;
         let rules = self.rule_repo.load_rules().await?;
+        for rule in &rules {
+            rule.validate()?;
+        }
         Ok(CompiledRules {
             keywords: Self::compile_keyword_automaton(&rules)?,
             patterns: Self::compile_regex_rules(&rules)?,
@@ -130,6 +134,7 @@ impl<R: RuleRepository> DefaultScanner<R> {
                 .then_with(|| a.rule_id.cmp(&b.rule_id))
         });
         for finding in &findings {
+            super::ByteSpan::in_text(input, finding.span)?;
             finding
                 .validate()
                 .context("scanner emitted invalid finding")?;
