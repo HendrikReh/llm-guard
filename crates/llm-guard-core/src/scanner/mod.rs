@@ -1,5 +1,3 @@
-use anyhow::Result as AnyResult;
-use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -323,28 +321,19 @@ impl ScanReport {
     }
 }
 
-/// Abstraction over rule loading so different backends (files, HTTP, in-memory) can be swapped transparently.
-#[async_trait]
-pub trait RuleRepository: Send + Sync {
-    /// Retrieve the full rule set currently active.
-    async fn load_rules(&self) -> AnyResult<Vec<Rule>>;
-
-    /// Fetch a single rule by identifier if it exists.
-    async fn get_rule(&self, rule_id: &str) -> AnyResult<Option<Rule>>;
+/// A trusted, in-process matcher. Return non-overlapping, nonempty UTF-8 byte spans
+/// in ascending order. The scanner validates every span before scoring it.
+pub trait Detector: Send + Sync {
+    fn matches<'a>(
+        &'a self,
+        input: &'a str,
+    ) -> Result<Box<dyn Iterator<Item = Span> + 'a>, ScanError>;
 }
 
-/// Primary scanning interface that transforms raw text into a structured report.
-#[async_trait]
-pub trait Scanner: Send + Sync {
-    /// Execute the scan against provided UTF-8 text, returning findings and risk metrics.
-    async fn scan(&self, input: &str) -> AnyResult<ScanReport>;
-}
-
-/// Optional provider that enriches heuristic results with LLM judgments.
-#[async_trait]
-pub trait VerdictProvider: Send + Sync {
-    /// Produce an additional verdict given the original input and heuristic report.
-    async fn verdict(&self, input: &str, report: &ScanReport) -> AnyResult<LlmVerdict>;
+/// Compute the final score from complete family aggregates, independent of retention.
+/// The original breakdown stays available as the legacy baseline.
+pub trait ScoringStrategy: Send + Sync {
+    fn score(&self, evidence: &ScoreBreakdown) -> Result<Score, ScanError>;
 }
 
 #[cfg(test)]

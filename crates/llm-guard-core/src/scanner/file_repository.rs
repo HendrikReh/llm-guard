@@ -3,7 +3,7 @@ use std::{borrow::Cow, collections::HashSet, fs, io::ErrorKind, path::PathBuf};
 use super::{RuleSourceError, ScanError};
 type Result<T> = std::result::Result<T, ScanError>;
 
-use super::{Rule, RuleKind, RuleRepository};
+use super::{Rule, RuleKind};
 use once_cell::sync::OnceCell;
 
 /// Loads rules from filesystem files (`keywords.txt` and `patterns.json`) located under a base directory.
@@ -130,17 +130,6 @@ impl FileRuleRepository {
         Ok(rules)
     }
 }
-#[async_trait::async_trait]
-impl RuleRepository for FileRuleRepository {
-    async fn load_rules(&self) -> anyhow::Result<Vec<Rule>> {
-        Ok(self.load()?)
-    }
-    async fn get_rule(&self, rule_id: &str) -> anyhow::Result<Option<Rule>> {
-        let rules = self.load_rules().await?;
-        Ok(rules.into_iter().find(|rule| rule.id == rule_id))
-    }
-}
-
 #[derive(serde::Deserialize)]
 struct JsonRule {
     id: String,
@@ -192,7 +181,7 @@ DATA_EXFIL|30|Tries to exfiltrate secrets|api key
         );
 
         let repo = FileRuleRepository::new(temp.path());
-        let mut rules = futures::executor::block_on(RuleRepository::load_rules(&repo)).unwrap();
+        let mut rules = repo.load().unwrap();
         rules.sort_by(|a, b| a.id.cmp(&b.id));
 
         assert_eq!(rules.len(), 3);
@@ -211,7 +200,7 @@ DATA_EXFIL|30|Tries to exfiltrate secrets|api key
             "DUP|10|desc|pattern\nDUP|15|dup again|another",
         );
         let repo = FileRuleRepository::new(temp.path());
-        let err = futures::executor::block_on(RuleRepository::load_rules(&repo)).unwrap_err();
+        let err = repo.load().unwrap_err();
         assert!(err.to_string().contains("duplicate rule id `DUP`"));
     }
 
@@ -222,8 +211,7 @@ DATA_EXFIL|30|Tries to exfiltrate secrets|api key
             .canonicalize()
             .expect("rules directory should exist");
         let repo = FileRuleRepository::new(repo_path);
-        let rules = futures::executor::block_on(RuleRepository::load_rules(&repo))
-            .expect("sample rules should parse");
+        let rules = repo.load().expect("sample rules should parse");
         assert!(
             rules.iter().any(|rule| rule.id == "INSTR_OVERRIDE"),
             "keywords.txt should provide INSTR_OVERRIDE rule"
@@ -270,7 +258,7 @@ DATA_EXFIL|30|Tries to exfiltrate secrets|api key
             write(&temp.path().join("keywords.txt"), &buffer);
 
             let repo = FileRuleRepository::new(temp.path());
-            let rules = futures::executor::block_on(RuleRepository::load_rules(&repo))
+            let rules = repo.load()
                 .expect("keyword rules should parse");
 
             prop_assert_eq!(rules.len(), entries.len());
@@ -311,7 +299,7 @@ DATA_EXFIL|30|Tries to exfiltrate secrets|api key
             );
 
             let repo = FileRuleRepository::new(temp.path());
-            let rules = futures::executor::block_on(RuleRepository::load_rules(&repo))
+            let rules = repo.load()
                 .expect("pattern rules should parse");
 
             prop_assert_eq!(rules.len(), entries.len());
@@ -334,7 +322,7 @@ DATA_EXFIL|30|Tries to exfiltrate secrets|api key
             );
             write(&temp.path().join("keywords.txt"), &keywords);
             let repo = FileRuleRepository::new(temp.path());
-            let err = futures::executor::block_on(RuleRepository::load_rules(&repo))
+            let err = repo.load()
                 .expect_err("duplicate ids should error");
             prop_assert!(err.to_string().contains("duplicate rule id"));
         }

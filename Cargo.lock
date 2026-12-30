@@ -1202,9 +1202,7 @@ version = "0.10.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
- "async-trait",
  "criterion",
- "futures",
  "insta",
  "once_cell",
  "proptest",
@@ -1213,7 +1211,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 1.0.69",
- "tokio",
  "tracing",
 ]
 

@@ -45,6 +45,16 @@ impl CompiledRules {
             ));
         }
 
+        for ((_, detector), &index) in self.bindings.iter().zip(&self.custom) {
+            let mut end = 0;
+            streams.push(Box::new(detector.matches(input)?.map(move |span| {
+                // Invalid spans are rejected by the same check as built-in hits.
+                let valid = span.0 >= end;
+                end = span.1;
+                (index, if valid { span } else { (0, 0) })
+            })));
+        }
+
         // All iterators are nonoverlapping and advance in start order. Keep
         // just one pending hit per iterator, including the shared keyword cursor.
         let mut ready = BinaryHeap::new();

@@ -63,3 +63,16 @@ Support the planned `--require-llm` mode only with an explicit trusted destinati
 During pre-1.0 releases publish migrations alongside each breaking change. At v1, follow semantic versioning for public Rust APIs, keep CLI flags and exit meanings stable within a major version and version JSON, configuration, pack and scoring contracts explicitly. Treat UI layout and human formatting as presentation. Ordinarily retain deprecated interfaces through at least one minor release and remove at a major boundary. Document accelerated security changes with a reason and recovery instructions.
 
 Rehearse upgrade and rollback on Apple Silicon before distribution. Verify packaged rule availability, compiler floors, schema fixtures, CLI/Inspector/browser parity, signature and checksum results, and consumer behavior with both scoring versions. Record a release decision separately from authorization to publish.
+
+## Rust scanner API
+
+Source builds expose scanner and report types through the crate root. After migrating CLI, Inspector, WASM and the snapshot tests, the pre-1.0 development branch removes the redundant asynchronous scanner interfaces. Migrate before updating.
+
+| Earlier surface | Source build |
+| --- | --- |
+| `scanner::default_scanner::DefaultScanner` and optional `prepare().await` | `llm_guard_core::CompiledScanner::bundled()?` or `CompiledScanner::builder().build(&rules)?` |
+| Async `RuleRepository`, `Scanner::scan` | `FileRuleRepository::load()?` or a caller-owned slice, then `scanner.scan(text)?` |
+| `report::render_report` | `llm_guard_core::render_report` |
+| Unused `VerdictProvider` | `llm_guard_providers::LlmClient` in the native application |
+
+Run `cargo run --locked -p llm-guard-core --example extend` for the [downstream example](../crates/llm-guard-core/examples/extend.rs). A trusted `Detector` replaces one named rule’s matcher and emits nonempty, ordered, non-overlapping byte spans. Invalid spans, duplicate bindings and missing IDs fail explicitly. Reload preserves bindings. A `ScoringStrategy` derives a checked final score from the complete breakdown. The configured thresholds map that score to the band. The breakdown still describes the built-in contributions and its own score method returns the baseline. Extensions are trusted in-process Rust code and must bound their own work.

@@ -1,9 +1,9 @@
-use llm_guard_core::{DefaultScanner, FileRuleRepository, InputLimit, RiskConfig, ScanError};
-use std::sync::Arc;
+use llm_guard_core::{CompiledScanner, FileRuleRepository, InputLimit, RiskConfig, ScanError};
+
 #[test]
 fn downstream_can_distinguish_failures_without_parsing_strings() {
     let dir = tempfile::tempdir().unwrap();
-    let repo = Arc::new(FileRuleRepository::new(dir.path()));
+    let repo = FileRuleRepository::new(dir.path());
     assert!(matches!(repo.load(), Err(ScanError::Source(_))));
     std::fs::write(
         dir.path().join("patterns.json"),
@@ -14,12 +14,13 @@ fn downstream_can_distinguish_failures_without_parsing_strings() {
         baseline_chars: 0,
         ..Default::default()
     };
-    let scanner = DefaultScanner::with_config(repo.clone(), config);
+    let scanner = CompiledScanner::builder().with_config(config);
     assert!(matches!(
-        futures::executor::block_on(scanner.prepare()),
+        scanner.from_repository(&repo),
         Err(ScanError::Configuration(_))
     ));
-    let err = futures::executor::block_on(DefaultScanner::new(repo).prepare())
+    let err = CompiledScanner::builder()
+        .from_repository(&repo)
         .err()
         .unwrap();
     assert!(matches!(err, ScanError::Compilation(_)));

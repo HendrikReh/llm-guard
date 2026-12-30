@@ -24,7 +24,7 @@ The implementation below describes v0.10.0. See the [target architecture](#targe
               ▼
 ┌────────────────────────┐
 │ llm-guard-core::scanner│
-│ - RuleRepository       │───┐  embedded rules or --rules-dir
+│ - FileRuleRepository   │───┐  embedded rules or --rules-dir
 │ - CompiledScanner      │   │
 └────────┬───────────────┘   │
          │ findings (rule id, span, excerpt, weight)
@@ -67,7 +67,7 @@ The [browser entry point](../crates/llm-guard-web/src/lib.rs) uses the bundled r
 
 ## Key Design Choices
 
-- **Rule Repositories** — The `RuleRepository` trait lets us source detection rules from files, memory, or a remote service without touching scanner internals. `FileRuleRepository` caches parsed rules with `OnceCell`. The CLI calls `DefaultScanner::prepare` before reading input to compile and reuse matchers across snapshots.
+- **Rule loading** — `FileRuleRepository::load` caches a snapshot. To use another source, supply a validated slice of rules to `ScannerBuilder::build`.
 - **Scoring Heuristics** — `ScoreBreakdown` tracks raw vs. adjusted weight, a per-family contribution list, and the length normalisation factor. A dampening factor (default `0.5`) reduces the impact of repeated hits in the same rule family.
 - **Input limit** — The CLI reads stdin and files in 8 KB chunks and rejects oversized or invalid UTF-8 input. Tail mode uses the same [configurable limit](USAGE.md#input-limit), which defaults to 1,000,000 bytes.
 - **Provider requests** — [ReviewOptions](../crates/llm-guard-providers/src/llm/review.rs) masks the full input before applying `max_excerpt_chars` (default 800). It takes the first `max_findings` matches in descending weight order (default eight). A zero limit leaves an empty list. With `include_scan_details: false`, the serialized scan context contains only the excerpt. The local report retains the highest-priority 100 findings by default and counts all matches.
@@ -107,7 +107,7 @@ Masking runs once after selection when at least one finding survives. Local repo
 
 ## Target architecture for v1
 
-Source builds use `CompiledScanner::bundled()?` or `CompiledScanner::builder().from_repository(&repo)?` before scanning. Call `scanner.scan(text)?` synchronously. A shared instance supports concurrent scans. The CLI compiles before reading input, Inspector stores the initialization result, and the browser caches it per thread behind the existing Promise API. Explicit `scanner.reload(&repo)?` rereads files and swaps matchers only after successful compilation. Existing async `DefaultScanner` and repository traits remain compatibility adapters.
+Source builds use `CompiledScanner::bundled()?` or `CompiledScanner::builder().from_repository(&repo)?` before scanning. Call `scanner.scan(text)?` synchronously. A shared instance supports concurrent scans. The CLI compiles before reading input, Inspector stores the initialization result, and the browser caches it per thread behind the existing Promise API. Explicit `scanner.reload(&repo)?` rereads files and swaps matchers only after successful compilation. See [Rust API migration](MIGRATION.md#rust-scanner-api) for the synchronous replacements and extension points.
 
 ```text
 CLI / Inspector ──→ configuration, credentials and policy

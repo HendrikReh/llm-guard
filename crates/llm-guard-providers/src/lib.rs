@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 pub mod llm;
 pub use llm::*;
-use llm_guard_core::{privacy, scanner};
+use llm_guard_core::{self as scanner, privacy};
 #[cfg(test)]
 use llm_guard_core::{RiskThresholds, ScoreBreakdown};
 

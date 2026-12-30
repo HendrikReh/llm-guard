@@ -45,3 +45,28 @@ fn rejects_broken_matchers_during_build() {
         Err(ScanError::Compilation(_))
     ));
 }
+
+struct Invalid;
+impl llm_guard_core::Detector for Invalid {
+    fn matches<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> Result<Box<dyn Iterator<Item = llm_guard_core::Span> + 'a>, ScanError> {
+        Ok(Box::new([(0, 2), (1, 3)].into_iter()))
+    }
+}
+
+#[test]
+fn rejects_missing_detector_rules_and_invalid_streams() {
+    let rules = [Rule::new("LOCAL", "marker", RuleKind::Keyword, "x", 3., None).unwrap()];
+    let bind = |id: &str| {
+        CompiledScanner::builder()
+            .with_detector(llm_guard_core::RuleId::new(id.into()).unwrap(), Invalid)
+            .build(&rules)
+    };
+    assert!(matches!(bind("OTHER"), Err(ScanError::Detector)));
+    let scan = bind("LOCAL").unwrap();
+    for input in ["🦀", "abc", ""] {
+        assert!(matches!(scan.scan(input), Err(ScanError::Detector)));
+    }
+}

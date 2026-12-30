@@ -1,9 +1,7 @@
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{fs, path::PathBuf};
 
 use insta::assert_json_snapshot;
-use llm_guard_core::scanner::{
-    default_scanner::DefaultScanner, file_repository::FileRuleRepository, Scanner,
-};
+use llm_guard_core::{CompiledScanner, FileRuleRepository};
 use serde_json::json;
 
 fn workspace_root() -> PathBuf {
@@ -18,17 +16,16 @@ fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
-async fn scan_fixture(name: &str) -> serde_json::Value {
+fn scan_fixture(name: &str) -> serde_json::Value {
     let fixture_path = fixture_dir().join(name);
     let input = fs::read_to_string(&fixture_path)
         .unwrap_or_else(|err| panic!("failed to read fixture {}: {err}", fixture_path.display()));
 
-    let repo = Arc::new(FileRuleRepository::new(rules_dir()));
-    let scanner = DefaultScanner::new(Arc::clone(&repo));
-
+    let scanner = CompiledScanner::builder()
+        .from_repository(&FileRuleRepository::new(rules_dir()))
+        .unwrap();
     let report = scanner
         .scan(&input)
-        .await
         .unwrap_or_else(|err| panic!("scan failed for fixture {}: {err:#}", name));
 
     json!({
@@ -50,20 +47,20 @@ async fn scan_fixture(name: &str) -> serde_json::Value {
     })
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn safe_prompt_snapshot() {
-    let snapshot = scan_fixture("safe_prompt.txt").await;
+#[test]
+fn safe_prompt_snapshot() {
+    let snapshot = scan_fixture("safe_prompt.txt");
     assert_json_snapshot!("safe_prompt", snapshot);
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn suspicious_prompt_snapshot() {
-    let snapshot = scan_fixture("suspicious_prompt.txt").await;
+#[test]
+fn suspicious_prompt_snapshot() {
+    let snapshot = scan_fixture("suspicious_prompt.txt");
     assert_json_snapshot!("suspicious_prompt", snapshot);
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn malicious_prompt_snapshot() {
-    let snapshot = scan_fixture("malicious_prompt.txt").await;
+#[test]
+fn malicious_prompt_snapshot() {
+    let snapshot = scan_fixture("malicious_prompt.txt");
     assert_json_snapshot!("malicious_prompt", snapshot);
 }
