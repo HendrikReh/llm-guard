@@ -12,11 +12,12 @@ publish = false
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-tokio = { version = "1", features = ["rt", "net", "time"] }
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"] }
 dirs = "6"
 similar = "2.7"
 gpui-kit = "0.11.0"
 llm-guard-core = { path = "../crates/llm-guard-core" }
+llm-guard-credentials = { path = "../crates/llm-guard-credentials" }
 llm-guard-providers = { path = "../crates/llm-guard-providers" }
 
 [dev-dependencies]

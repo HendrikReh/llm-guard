@@ -68,6 +68,12 @@ cargo clippy --locked --all-targets --all-features --workspace -- -D warnings
 cargo test --locked --workspace --all-features -- --include-ignored
 ```
 
+### Check Inspector review flows
+
+Run `just test-local` for the GPUI headless suite. [Review tests](../inspector/src/providers/review/tests.rs) inject a simulated credential store and a loopback server. They exercise endpoint and account selection, denied access, stale completions, Unicode evidence, and the authenticated POST after editing. No personal Keychain item or live model is needed.
+
+Run `just inspector-smoke-local` in an Apple Silicon macOS desktop session. Let the temporary window finish without interacting with it. The [native smoke example](../inspector/examples/native_smoke.rs) selects a test profile, edits a preview, checks the received bytes, returns an HTTP failure, then holds a second response open during cancellation and editing. The check requires the connection to close and the new scan to discard the old warning. The profile lives in a temporary directory. This separate desktop check uses the source app and does not exercise the installed package or macOS authorization dialogs.
+
 ### Check downstream compatibility
 
 Run `just migration-local` with Node.js 22, stable Rust, the reviewed v0.10.0 tag and both sets of locked dependencies. This stage also runs in `just verify-local` and macOS CI. The [consumer tests](../scripts/test-consumers.mjs) feed the released and current browser code synthetic reports with a stub scanner and a minimal DOM. The [sample reader](../examples/read-report.mjs) checks single-scan exits and tail framing. Test additive changes separately from the strict producer schema. The old browser accepting an unsupported major is a documented migration hazard.

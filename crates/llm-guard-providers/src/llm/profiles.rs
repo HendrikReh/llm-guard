@@ -152,7 +152,13 @@ impl ProviderProfile {
 
     /// The desktop uses only the explicit reference shown in the profile.
     pub fn settings(&self) -> Result<LlmSettings> {
-        self.resolve(HashMap::new())
+        self.settings_with_store(&SystemStore)
+    }
+
+    /// Resolve only the saved profile's explicit reference against a caller's store.
+    /// Uses the same validation and endpoint binding as [Self::settings].
+    pub fn settings_with_store(&self, store: &dyn CredentialStore) -> Result<LlmSettings> {
+        self.resolve_with(HashMap::new(), store)
     }
 
     /// Resolve environment overrides for CLI health checks.

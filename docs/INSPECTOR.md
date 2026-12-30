@@ -92,6 +92,13 @@ To remove a customer name, replace it with `[customer]` in **Masked excerpt**, t
 
 **Confirm & send** sends the exact JSON shown. Retries reuse that body. Inspector rejects a stale preview if the scan or provider changes. The model response leaves the local score unchanged. With **Noop**, choose **Run offline** to keep everything local.
 
+### Stop a review in source builds
+
+- During a Keychain lookup, **Cancel preview** or **Cancel validation** discards the result. macOS may still ask for authorization. Dismiss its prompt separately. No request has been sent.
+- After confirmation, **Cancel review** stops waiting for the response and cancels pending retries. A provider may already have received the request. Cancellation cannot recall data or guarantee that remote work stops.
+- Editing the prompt, selecting a revision, clearing the session, reloading profiles or changing the active profile also invalidates a pending review. Late results cannot attach to another revision. Selecting a saved profile in the editor alone does not activate it. Choose **Save & use** to switch.
+- If the provider is unavailable, the local assessment still applies to the scanned revision. Check the selected profile, credential reference and destination before retrying. An edited prompt needs a new scan.
+
 ## Configure the same profiles in YAML
 
 Current source builds share the installed app’s user profile location. To use a different file, select an existing, nonempty YAML collection explicitly. Omit the option on first launch to create a profile in Inspector. The released v0.10.0 CLI uses the working directory by default.
@@ -151,7 +158,7 @@ Ollama, oMLX, Hermes and OpenRouter use Chat Completions. Supply a server root, 
 
 Current source builds read existing macOS Keychain generic passwords. The service name is `llm-guard:` followed by the exact provider base URL with trailing slashes removed. Use the provider default when no base is set. For example, an OpenAI profile with the default base and `keychain_account: work` looks up service `llm-guard:https://api.openai.com/v1` and account `work`. Put only the account name in the form. Never paste the credential into a reference field.
 
-- Saving or reloading a reference does not access the item. **Validate** and opening a provider preview can trigger macOS authorization. Cancelled or denied access and missing items stop the review. No fallback key is tried.
+- Saving or reloading a reference does not access the item. **Validate** and opening a provider preview can trigger macOS authorization. Source builds run the lookup in the background. The active profile supplies the exact endpoint and account. A successful preview already holds the authenticated request, so confirmation needs no second lookup. Cancelled or denied access and missing items stop the review. No fallback key is tried.
 - Use `api_key_env` for a variable available to the app. A Finder launch may have a different environment from a terminal. See [CLI setup](USAGE.md#configuration).
 - The released v0.10.0 form and screenshot show a plaintext key field. Source builds reject literal `api_key` values. Use the [local migration command](MIGRATION.md#import-a-legacy-credential) before opening legacy files. Saving normalizes YAML, drops comments and atomically replaces the file. Reload after external edits.
 

@@ -105,7 +105,9 @@ impl Preview {
             return Some(message);
         }
         let request = self.request.as_ref()?;
-        if self.include_scan_details != request.includes_scan_details() {
+        if self.include_scan_details != request.includes_scan_details()
+            || self.json.read(cx).value().as_ref() != request.body()
+        {
             return Some("Wait for the request preview to update.");
         }
         if self.excerpt.read(cx).value().as_ref() != request.data().input_excerpt {
@@ -350,7 +352,7 @@ impl Render for Preview {
 
 impl Inspector {
     pub(super) fn preview_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.providers.busy || window.has_active_dialog(cx) {
+        if self.providers.busy() || window.has_active_dialog(cx) {
             return;
         }
         let text = self.editor.read(cx).value();
@@ -360,13 +362,32 @@ impl Inspector {
         let Some(profile) = self.providers.active() else {
             return;
         };
-        let prepared = profile.settings().and_then(|settings| {
-            super::ReviewService::new(&settings)?.prepare(&text, &revision.report)
-        });
-        let request = match prepared {
+        self.resolve_service(
+            profile.clone(),
+            super::Purpose::Preview(revision.number),
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn open_preview(
+        &mut self,
+        service: super::ReviewService,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.editor.read(cx).value();
+        let Some(revision) = self.session.current(&text) else {
+            return;
+        };
+        let Some(profile) = self.providers.active() else {
+            return;
+        };
+        let request = match service.prepare(&text, &revision.report) {
             Ok(request) => request,
-            Err(error) => {
-                self.error = Some(format!("Cannot prepare model review. {error}"));
+            Err(_) => {
+                self.providers.message =
+                    Some("Cannot prepare review. Check the selected profile. Nothing sent.".into());
                 cx.notify();
                 return;
             }
@@ -415,7 +436,7 @@ impl Inspector {
                     let _ = owner.update(cx, |this, cx| {
                         let current = this.session.current(&this.editor.read(cx).value());
                         if this.providers.generation != generation
-                            || this.providers.busy
+                            || this.providers.busy()
                             || current.map(|r| r.number) != Some(number)
                         {
                             this.error = Some(
@@ -429,7 +450,7 @@ impl Inspector {
                             if let Some(request) =
                                 view.update(cx, |preview, _| preview.request.take())
                             {
-                                this.request_verdict(request, cx);
+                                this.request_verdict(request, number, cx);
                             }
                         } else {
                             this.providers.invalidate();
@@ -614,7 +635,7 @@ mod tests {
             assert_eq!(state.providers.generation, generation);
             assert_eq!(state.editor.read(cx).value(), original);
             assert_eq!(state.session.revisions.len(), 1);
-            assert!(!state.providers.busy);
+            assert!(!state.providers.busy());
         });
     }
 
@@ -680,7 +701,7 @@ mod tests {
             window.click("review-json", cx);
             assert!(body(window).contains("top_findings"));
             assert_eq!(view.read(cx).providers.generation, generation);
-            assert!(!view.read(cx).providers.busy);
+            assert!(!view.read(cx).providers.busy());
         });
     }
 
@@ -859,7 +880,7 @@ mod tests {
             );
             assert_ne!(window.find("confirm-review").disabled(), Some(true));
             window.press("escape", cx);
-            assert!(!view.read(cx).providers.busy);
+            assert!(!view.read(cx).providers.busy());
         });
     }
 
@@ -926,7 +947,7 @@ mod tests {
             let score = state.session.revisions.back().unwrap().report.risk_score;
             window.click("ask", cx);
             assert!(window.has_active_dialog(cx));
-            assert!(!view.read(cx).providers.busy);
+            assert!(!view.read(cx).providers.busy());
             let excerpt = window.find_by_label("Masked prompt to send");
             assert!(excerpt.value().unwrap().starts_with("🦀 ********"));
             window.press("enter", cx);
@@ -946,7 +967,7 @@ mod tests {
             window.click("close", cx);
             assert!(!window.has_active_dialog(cx));
             let state = view.read(cx);
-            assert!(!state.providers.busy && state.providers.verdict.is_none());
+            assert!(!state.providers.busy() && state.providers.verdict.is_none());
             assert_eq!(state.providers.generation, generation);
             assert_eq!(
                 state.session.revisions.back().unwrap().report.risk_score,
@@ -960,7 +981,7 @@ mod tests {
             window.click("ask", cx);
             view.update(cx, |this, _| this.providers.invalidate());
             window.click("confirm-review", cx);
-            assert!(!view.read(cx).providers.busy);
+            assert!(!view.read(cx).providers.busy());
             assert!(view.read(cx).error.as_deref().unwrap().contains("changed"));
 
             window.click("ask", cx);
@@ -970,7 +991,7 @@ mod tests {
             window.render_frame(cx);
             window.click("confirm-review", cx);
             assert!(!window.has_active_dialog(cx));
-            assert!(!view.read(cx).providers.busy);
+            assert!(!view.read(cx).providers.busy());
             assert!(view.read(cx).error.as_deref().unwrap().contains("changed"));
         });
     }

@@ -52,7 +52,9 @@ The implementation below describes v0.10.0. See the [target architecture](#targe
 
 ## Desktop and browser
 
-[Inspector](INSPECTOR.md) runs the core scanner in a separate GPUI workspace. The editor keeps up to five recent scans in memory. The [request preview](../inspector/src/providers/preview.rs) works on a separate draft, so editing the excerpt leaves the prompt and the scan report intact. Only confirmation sends the prepared request.
+[Inspector](INSPECTOR.md) runs the core scanner in a separate GPUI workspace. The editor keeps up to five recent scans in memory. Standard disclosure preserves original UTF-8 byte spans without allocating per-finding excerpts. Only preview preparation masks the prompt for a provider. The [request preview](../inspector/src/providers/preview.rs) works on a separate draft, so editing the excerpt leaves the prompt and the scan report intact. Only confirmation sends the prepared request.
+
+The [Inspector review controller](../inspector/src/providers/review.rs) resolves explicit references through the same provider settings code as the CLI. A background Keychain lookup receives the profile and credential store only. The callback checks the profile generation and current revision before opening a preview, or compares the current form before showing a validation result. The dialog rechecks the draft, disclosure switch and displayed JSON on confirmation. Moving the prepared request into the send task preserves its body and authentication. Dropping the cancellation sender stops the local HTTP future, including retry waits. A generation check discards stale completions even if the response and cancellation race.
 
 The [browser entry point](../crates/llm-guard-web/src/lib.rs) uses the bundled rules and the same JSON reporter. For the WebAssembly target, Cargo excludes the LLM adapters and their HTTP dependencies. The page maps UTF-8 byte ranges back to the UTF-16 offsets the browser needs to select text.
 

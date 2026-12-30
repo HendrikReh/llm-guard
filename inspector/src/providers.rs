@@ -1,4 +1,5 @@
 mod preview;
+mod review;
 
 use super::Inspector;
 use anyhow::{Context as _, Result};
@@ -12,9 +13,10 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px, App, Context, Div, Entity, FontWeight, SharedString, Window,
+    px, App, Context, Div, Entity, FontWeight, Role, SharedString, TestSupportExt, Window,
 };
 use llm_guard_core::LlmVerdict;
+use llm_guard_credentials::{CredentialStore, SystemStore};
 use llm_guard_providers::{
     llm::{
         LlmSettings, PreparedReview, ProviderKind, ProviderProfile, ProviderProfiles,
@@ -22,7 +24,8 @@ use llm_guard_providers::{
     },
     ReviewService,
 };
-use std::path::PathBuf;
+use review::{Activity, Purpose};
+use std::{path::PathBuf, sync::Arc};
 
 const PRESETS: &[(&str, &str, &str, &str)] = &[
     ("Ollama", "ollama", "llama3.2", ""),
@@ -221,7 +224,9 @@ pub struct Providers {
     confirm_delete: bool,
     pub open: bool,
     generation: u64,
-    busy: bool,
+    activity: Activity,
+    store: Arc<dyn CredentialStore + Send + Sync>,
+    message: Option<String>,
     verdict: Option<LlmVerdict>,
 }
 
@@ -253,14 +258,21 @@ impl Providers {
             confirm_delete: false,
             open: false,
             generation: 0,
-            busy: false,
+            activity: Activity::Idle,
+            store: Arc::new(SystemStore),
+            message: None,
             verdict: None,
         }
     }
 
+    fn busy(&self) -> bool {
+        !matches!(self.activity, Activity::Idle)
+    }
+
     pub fn invalidate(&mut self) {
         self.generation += 1;
-        self.busy = false;
+        self.activity = Activity::Idle;
+        self.message = None;
         self.verdict = None;
     }
 
@@ -328,7 +340,9 @@ impl Providers {
 
     fn reload(&mut self, window: &mut Window, cx: &mut App) {
         let generation = self.generation + 1;
+        let store = self.store.clone();
         *self = Self::new(self.path.clone(), window, cx);
+        self.store = store;
         self.generation = generation;
         self.open = true;
     }
@@ -566,20 +580,18 @@ impl Inspector {
                         Button::new("validate-profile")
                             .label("Validate")
                             .tooltip("Check settings without a network request")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.providers.status = match this
-                                    .providers
-                                    .form
-                                    .read(cx)
-                                    .and_then(|profile| profile.settings())
-                                    .and_then(|s| ReviewService::new(&s))
-                                {
-                                    Ok(_) => "Valid configuration. No request sent.".into(),
-                                    Err(e) => e.to_string(),
-                                };
+                            .disabled(state.busy())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                match this.providers.form.read(cx) {
+                                    Ok(profile) => {
+                                        this.resolve_service(profile, Purpose::Validate, window, cx)
+                                    }
+                                    Err(error) => this.providers.status = error.to_string(),
+                                }
                                 cx.notify();
                             })),
                     )
+                    .when(state.busy(), |row| row.child(self.cancel_button(cx)))
                     .child(Button::new("reload").label("Reload").on_click(cx.listener(
                         |this, _, window, cx| {
                             this.providers.reload(window, cx);
@@ -656,65 +668,46 @@ impl Inspector {
                         .child("Use a trusted Hermes instance with agent tools disabled."),
                 )
             })
-            .child(
-                Button::new("ask")
-                    .small()
-                    .tooltip(privacy)
-                    .tooltip_placement(Placement::Left)
-                    .disabled(state.busy)
-                    .label(if state.busy {
-                        "Waiting…"
-                    } else {
-                        "Send masked excerpt"
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| this.preview_review(window, cx))),
+            .when(state.busy(), |el| el.child(self.cancel_button(cx)))
+            .when(!state.busy(), |el| {
+                el.child(
+                    Button::new("ask")
+                        .small()
+                        .tooltip(privacy)
+                        .tooltip_placement(Placement::Left)
+                        .label("Send masked excerpt")
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.preview_review(window, cx)),
+                        ),
+                )
+            });
+        if let Some(message) = &state.message {
+            section = section.child(
+                div()
+                    .id("review-message")
+                    .role(Role::Label)
+                    .aria_label(message.clone())
+                    .text_color(cx.theme().warning)
+                    .child(message.clone())
+                    .test_support(),
             );
+        }
         if let Some(verdict) = &state.verdict {
             section = section
                 .child(
                     div()
+                        .id("review-verdict")
+                        .role(Role::Label)
+                        .aria_label(verdict.label.clone())
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(verdict.label.clone()),
+                        .child(verdict.label.clone())
+                        .test_support(),
                 )
                 .child(verdict.rationale.clone())
                 .child(verdict.mitigation.clone());
         }
         section
     }
-
-    fn request_verdict(&mut self, request: PreparedReview, cx: &mut Context<Self>) {
-        self.error = None;
-        self.providers.invalidate();
-        let generation = self.providers.generation;
-        self.providers.busy = true;
-        cx.notify();
-        let task = cx.background_spawn(async move { review(request) });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.providers.generation != generation {
-                    return;
-                }
-                this.providers.busy = false;
-                match result {
-                    Ok(verdict) => this.providers.verdict = Some(verdict),
-                    Err(message) => this.error = Some(message),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-}
-
-fn review(request: PreparedReview) -> Result<LlmVerdict, String> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|_| "Could not start the model client.")?;
-    runtime
-        .block_on(request.send())
-        .map_err(|_| "Model review failed. The local score is unchanged.".to_owned())
 }
 
 #[cfg(test)]
@@ -758,7 +751,7 @@ mod tests {
             assert_eq!(window.find("ask").description(), Some(notice));
             window.hover("ask", cx);
             window.hover("scan-privacy", cx);
-            assert!(!view.read(cx).providers.busy);
+            assert!(!view.read(cx).providers.busy());
 
             window.click("providers", cx);
             let noop = PRESETS.iter().position(|p| p.1 == "noop").unwrap();
@@ -785,7 +778,7 @@ mod tests {
                 view.read(cx).providers.verdict.as_ref().unwrap().label,
                 "unavailable"
             );
-            assert!(!view.read(cx).providers.busy);
+            assert!(!view.read(cx).providers.busy());
         })
         .unwrap();
     }
@@ -865,7 +858,7 @@ mod tests {
             assert_eq!(window.find(PREVIEW).checked(), Some(false));
             window.click("review-json", cx);
             assert!(!shows_score(window));
-            assert!(!view.read(cx).providers.busy);
+            assert!(!view.read(cx).providers.busy());
         })
         .unwrap();
     }

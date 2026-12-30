@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use gpui_kit::component::diff::DiffFile;
-use llm_guard_core::{CompiledScanner, ScanError, ScanReport};
+use llm_guard_core::{CompiledScanner, Disclosure, ScanError, ScanReport};
 use similar::TextDiff;
 
 pub const MAX_CHARS: usize = 4096;
@@ -62,9 +62,11 @@ impl Session {
         let report = self
             .scanner
             .as_ref()
-            .map_err(|e| e.to_string())?
-            .scan(text)
-            .map_err(|e| e.to_string())?;
+            .map_err(|_| "Local rules unavailable. No assessment.")?
+            // Highlights use the original UTF-8 spans. Only an explicit preview
+            // needs to prepare a masked excerpt, independently of local retention.
+            .scan_with_disclosure(text, Disclosure::Standard)
+            .map_err(|_| "Local scan incomplete. No assessment.")?;
         let number = self.revisions.back().map_or(1, |r| r.number + 1);
         if self.revisions.len() == MAX_REVISIONS {
             self.revisions.pop_front();
@@ -117,6 +119,7 @@ mod tests {
         let report = &session.current(edited).unwrap().report;
         assert_eq!(report.risk_score, 37.5);
         for finding in &report.findings {
+            assert!(finding.excerpt.is_empty());
             assert!(edited.get(finding.span.0..finding.span.1).is_some());
         }
         let files = session.comparison().unwrap();
