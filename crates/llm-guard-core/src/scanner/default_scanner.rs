@@ -116,7 +116,7 @@ impl CompiledScanner {
         Ok(self
             .compiled
             .collect(input, *self.limit.get())?
-            .findings(&self.compiled, input))
+            .findings(&self.compiled, input, true))
     }
     #[cfg(feature = "bench-internals")]
     #[doc(hidden)]
@@ -134,9 +134,25 @@ impl CompiledScanner {
     pub fn bundled() -> Result<Self, ScanError> {
         Self::builder().from_repository(&super::file_repository::FileRuleRepository::bundled())
     }
-    #[instrument(name="scan_text", skip(self,input),fields(input_len=input.len()))]
+    /// Legacy scan with masked excerpts for human output and replay.
     pub fn scan(&self, input: &str) -> Result<ScanReport, ScanError> {
-        let mut report = self.compiled.scan(input, &self.config, *self.limit.get())?;
+        self.scan_with_disclosure(input, crate::Disclosure::Masked)
+    }
+
+    /// Skip masking and excerpt allocation unless requested. The retention cap,
+    /// score and provider sharing settings are independent of this choice.
+    #[instrument(name="scan_text", skip(self,input),fields(input_len=input.len()))]
+    pub fn scan_with_disclosure(
+        &self,
+        input: &str,
+        disclosure: crate::Disclosure,
+    ) -> Result<ScanReport, ScanError> {
+        let mut report = self.compiled.scan(
+            input,
+            &self.config,
+            *self.limit.get(),
+            disclosure == crate::Disclosure::Masked,
+        )?;
         if let Some(strategy) = &self.scoring {
             report.risk_score = strategy.score(&report.score_breakdown)?.into_inner();
             report.risk_band = super::RiskBand::from_score_with_thresholds(
@@ -255,11 +271,12 @@ impl CompiledRules {
         input: &str,
         config: &RiskConfig,
         limit: usize,
+        excerpts: bool,
     ) -> Result<ScanReport, ScanError> {
         let evidence = self.collect(input, limit)?;
         let normalized_len = input.chars().count();
         let breakdown = evidence.score(config, normalized_len);
-        let findings = evidence.findings(self, input);
+        let findings = evidence.findings(self, input, excerpts);
         let risk_score = breakdown.risk_score();
         debug!(findings = findings.len(), %risk_score, "scan completed");
 

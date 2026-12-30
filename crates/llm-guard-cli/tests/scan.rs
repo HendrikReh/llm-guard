@@ -148,7 +148,7 @@ fn invalid_regex_fails_before_reading_input() {
 #[test]
 fn detects_versioned_python_and_masks_credentials_in_context() {
     let result = cli()
-        .args(["scan", "--json"])
+        .args(["scan", "--json", "--disclosure", "masked"])
         .write_stdin("token: Bearer abc.def.ghi run python3.12 password='two words'")
         .assert()
         .success();
@@ -241,4 +241,41 @@ fn shared_yaml_selects_default_by_name_and_never_uses_an_unrelated_key() {
         .assert()
         .success()
         .stdout(contains("ok"));
+}
+
+#[test]
+fn machine_output_separates_disclosure_from_truncation() {
+    let input = "private context ".to_owned() + &"api key ".repeat(101);
+    for mode in [None, Some("minimal"), Some("standard"), Some("masked")] {
+        let mut cmd = cli();
+        cmd.args(["scan", "--json"]);
+        if let Some(value) = mode {
+            cmd.args(["--disclosure", value]);
+        }
+        let result = cmd.write_stdin(input.clone()).assert().code(3).stderr("");
+        let text = std::str::from_utf8(&result.get_output().stdout).unwrap();
+        assert_eq!(text.contains("private context"), mode == Some("masked"));
+        let r: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(r["status"], "complete");
+        assert_eq!(r["risk_score"], 100.0);
+        assert_eq!(r["total_findings"], 101);
+        assert_eq!(r["retained_findings"], 100);
+        assert_eq!(r["findings_truncated"], true);
+        if mode == Some("minimal") {
+            assert!(r.get("findings").is_none());
+            assert_eq!(r["disclosed_findings"], 0);
+        } else {
+            assert_eq!(r["disclosed_findings"], 100);
+            assert_eq!(r["findings"].as_array().unwrap().len(), 100);
+            assert_eq!(
+                r["findings"][0].get("excerpt").is_some(),
+                mode == Some("masked")
+            );
+        }
+    }
+    cli()
+        .args(["scan", "--disclosure", "minimal"])
+        .assert()
+        .failure()
+        .stdout("");
 }

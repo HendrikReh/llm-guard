@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 use std::cell::OnceCell;
 
-use llm_guard_core::{render_report, CompiledScanner, OutputFormat, ScanError};
+use llm_guard_core::{CompiledScanner, Disclosure, JsonFormat, ScanError};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -24,8 +24,12 @@ pub async fn scan(input: String) -> Result<String, JsError> {
             .as_ref()
             .map_err(|e| JsError::new(&e.to_string()))?;
         scanner
-            .scan(&input)
+            .scan_with_disclosure(&input, Disclosure::Standard)
             .map_err(|e| JsError::new(&e.to_string()))
     })?;
-    render_report(&report, OutputFormat::Json).map_err(|error| JsError::new(&error.to_string()))
+    let mut out = Vec::new();
+    JsonFormat::Pretty
+        .write_report(&mut out, Ok(&report), Disclosure::Standard)
+        .map_err(|error| JsError::new(&error.to_string()))?;
+    String::from_utf8(out).map_err(|error| JsError::new(&error.to_string()))
 }

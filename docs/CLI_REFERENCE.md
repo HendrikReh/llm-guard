@@ -41,9 +41,10 @@ Options:
       --file <FILE>                    Optional path to a file to scan; omit to read from stdin
       --json                           Emit JSON instead of human-readable output
       --providers-config <FILE>        Select a trusted YAML profile file instead of the user profile store
+      --disclosure <DISCLOSURE>        Local JSON details. Only masked includes finding excerpts. Default is standard [possible values: minimal, standard, masked]
       --max-input-bytes <BYTES>        Maximum number of bytes accepted from stdin/file inputs (defaults to 1_000_000)
-      --tail                           Tail the specified file for changes (requires --file)
       --debug                          Enable diagnostic metadata on stderr without provider payloads
+      --tail                           Tail the specified file for changes (requires --file)
       --with-llm                       Send a prompt excerpt and finding metadata to an optional LLM provider
       --provider <PROVIDER>            Select a configured profile or provider (e.g. openrouter, ollama, omlx, hermes)
       --model <MODEL>                  Override model identifier for the selected provider

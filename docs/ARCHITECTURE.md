@@ -125,6 +125,12 @@ WASM → compiled scanner ──→ complete assessment ──→ local reportin
 
 The [engine](ADR/0005-engine.md) owns validated input, immutable matchers and [scoring](ADR/0006-evidence.md). Interpreting a score, choosing credentials, reading files and making network requests belong to consumers. Keep the existing browser demo local. Native applications share [provider preparation](ADR/0007-provider-boundaries.md). Inspector additionally requires preview confirmation. The optional verdict is attached after scoring.
 
+## Streaming reports in source builds
+
+The [JSON writer](../crates/llm-guard-core/src/report/stream.rs) takes the result of a finished scan. Legacy and candidate scoring use the same completion and [disclosure rules](USAGE.md#local-json-disclosure-in-source-builds). A detector can fail on its last hit. The writer emits a score only after all matching and aggregation succeed. A zero retention cap preserves the totals. Minimal disclosure can hide rows even when the caller retained them for another purpose.
+
+Standard and minimal scans skip masking and window extraction. Masked scans filter the input once before slicing the retained spans. The CLI writes borrowed rows to a buffered output stream, then flushes once per report. Tail still reads whole snapshots. The WASM boundary returns a string to JavaScript. Provider review has its own input preparation and sharing controls.
+
 ## Further Reading
 
 - [ADR 0002 — Workspace Architecture](./ADR/0002-workspace-architecture.md)

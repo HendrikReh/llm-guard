@@ -82,7 +82,7 @@ impl<'de> Deserialize<'de> for ScorePolicy {
     }
 }
 
-/// Complete totals, even when individual findings are omitted. No prompt text.
+/// Complete totals, even when individual findings are omitted. Direct serialization excludes excerpts.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct V2Assessment<'a> {
     pub scoring: &'static str,
@@ -115,6 +115,9 @@ pub struct V2Finding<'a> {
     pub weight_hundredths: u16,
     pub contribution_hundredths: u16,
     pub suppressed: Vec<&'a str>,
+    /// Only populated on explicit masked scans. The report writer controls disclosure.
+    #[serde(skip)]
+    pub excerpt: Option<String>,
 }
 
 // Legacy sources store f32. Read the shortest round-tripping decimal once per
@@ -183,6 +186,16 @@ impl CompiledScanner {
     /// limit. Legacy scaling, custom legacy scoring and thresholds do not apply.
     /// Classify the result separately with [ScorePolicy::band].
     pub fn score_v2(&self, input: &str) -> Result<V2Assessment<'_>, ScanError> {
+        self.score_v2_with_disclosure(input, crate::Disclosure::Standard)
+    }
+
+    /// Compute the same candidate score, optionally preparing masked windows
+    /// after reconciliation and selection of the top findings.
+    pub fn score_v2_with_disclosure(
+        &self,
+        input: &str,
+        disclosure: crate::Disclosure,
+    ) -> Result<V2Assessment<'_>, ScanError> {
         let c = &self.compiled;
         let weights = c
             .v2_weights
@@ -215,24 +228,33 @@ impl CompiledScanner {
             }
             retained.insert(
                 key,
-                V2Finding {
-                    family,
-                    rule_id,
-                    span,
-                    weight_hundredths: weight,
-                    contribution_hundredths: 0,
-                    suppressed: group[1..]
-                        .iter()
-                        .map(|&(_, i)| c.rules[i].id.as_str())
-                        .collect(),
-                },
+                (
+                    c.rules[index].window,
+                    V2Finding {
+                        excerpt: None,
+                        family,
+                        rule_id,
+                        span,
+                        weight_hundredths: weight,
+                        contribution_hundredths: 0,
+                        suppressed: group[1..]
+                            .iter()
+                            .map(|&(_, i)| c.rules[i].id.as_str())
+                            .collect(),
+                    },
+                ),
             );
             Ok(())
         })?;
 
         // The global prefix is also a prefix in each family, so every retained
         // row has exactly the same rank it would have without a display limit.
-        for finding in retained.values_mut() {
+        let masked = (disclosure == crate::Disclosure::Masked && !retained.is_empty())
+            .then(|| crate::privacy::mask_sensitive(input));
+        for (window, finding) in retained.values_mut() {
+            finding.excerpt = masked
+                .as_deref()
+                .map(|text| super::extract_excerpt(text, finding.span, *window));
             let state = states.get_mut(finding.family).ok_or(ScanError::Detector)?;
             finding.contribution_hundredths =
                 contribution(finding.weight_hundredths, state.displayed);
@@ -253,7 +275,7 @@ impl CompiledScanner {
             total_findings,
             suppressed_matches,
             families,
-            findings: retained.into_values().collect(),
+            findings: retained.into_values().map(|(_, f)| f).collect(),
         })
     }
 }

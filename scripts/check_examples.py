@@ -22,7 +22,7 @@ FILES = {"examples/" + name for name in ("chat.txt", "prompt_safe.txt", "prompt_
 FILES.add("rules/bundled.v1.json")
 ALLOWED = FILES | set("""--version list-rules scan --json --tail --file --rules-dir ./rules
     --with-llm --provider noop health --dry-run --config config validate show
-    pack-pin --pack-manifest""".split())
+    pack-pin --pack-manifest --disclosure minimal masked""".split())
 
 
 def check(ok, where):
@@ -97,8 +97,18 @@ def snippets(home, path):
                 if "--json" in args or "pack-pin" in args or "show" in args:
                     value = json.loads(output)
                     if "scan" in args:
-                        check(value["risk_band"] == {"0":"low", "2":"medium", "3":"high"}[status]
-                              and isinstance(value["findings"], list), "report mismatch")
+                        check(value["risk_band"] == {"0":"low", "2":"medium", "3":"high"}[status],
+                              "band mismatch")
+                        if key == "source":
+                            check(value["status"] == "complete", "incomplete example")
+                        if "minimal" in args:
+                            check("findings" not in value and value["disclosed_findings"] == 0,
+                                  "unexpected minimal details")
+                        else:
+                            check(isinstance(value["findings"], list), "report mismatch")
+                            if key == "source":
+                                check(all(("excerpt" in row) == ("masked" in args)
+                                          for row in value["findings"]), "excerpt disclosure")
                     elif "pack-pin" in args:
                         pin = json.loads((home / "examples/bundled.manifest.json").read_text())["layers"][0]["pin"]
                         check(value == pin, "stale bundle pin")

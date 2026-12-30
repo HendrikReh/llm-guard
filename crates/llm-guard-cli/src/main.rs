@@ -10,8 +10,8 @@ use configuration::Config;
 mod migration;
 mod packs;
 use llm_guard_core::{
-    render_report, CompiledScanner, FileRuleRepository, OutputFormat, RiskBand, RiskThresholds,
-    RuleKind, ScanReport, ScoreBreakdown,
+    render_report, CompiledScanner, Disclosure, FileRuleRepository, JsonFormat, OutputFormat,
+    RiskBand, RiskThresholds, RuleKind, ScanReport, ScoreBreakdown,
 };
 
 use llm_guard_providers::ReviewService;
@@ -84,6 +84,9 @@ enum Commands {
         /// Emit JSON instead of human-readable output.
         #[arg(long)]
         json: bool,
+        /// Local JSON details. Only masked includes finding excerpts. Default is standard.
+        #[arg(long, requires = "json", value_enum)]
+        disclosure: Option<JsonDisclosure>,
         /// Tail the specified file for changes (requires --file).
         #[arg(long)]
         tail: bool,
@@ -126,9 +129,26 @@ struct ScanOverrides {
     workspace: Option<String>,
 }
 
+#[derive(clap::ValueEnum, Clone, Copy, Debug)]
+enum JsonDisclosure {
+    Minimal,
+    Standard,
+    Masked,
+}
+
+impl From<JsonDisclosure> for Disclosure {
+    fn from(value: JsonDisclosure) -> Self {
+        match value {
+            JsonDisclosure::Minimal => Self::Minimal,
+            JsonDisclosure::Standard => Self::Standard,
+            JsonDisclosure::Masked => Self::Masked,
+        }
+    }
+}
+
 struct ScanInputOptions<'a> {
     file: Option<&'a Path>,
-    json: bool,
+    json: Option<Disclosure>,
     tail: bool,
     with_llm: bool,
     overrides: ScanOverrides,
@@ -185,16 +205,21 @@ mod tail_tests {
                 for sample in samples {
                     tokio::fs::write(&log_path, &sample).await.unwrap();
                     let changed = tail.last_snapshot != sample;
-                    let update = tail.poll(&scanner, &log_path, json, None, DEFAULT_MAX_INPUT_BYTES).await.unwrap();
-                    prop_assert_eq!(update.is_some(), changed);
+                    let mode = json.then_some(Disclosure::Standard);
+                    let mut line = Vec::new();
+                    tail.poll(&scanner, &log_path, mode, None, DEFAULT_MAX_INPUT_BYTES, &mut line).await.unwrap();
+                    prop_assert_eq!(!line.is_empty(), changed);
                     let report = scanner.scan(&sample).unwrap();
                     prop_assert_eq!(tail.last_code, exit_code_for_band(report.risk_band));
-                    if let Some(line) = update.filter(|_| json) {
+                    if changed && json {
+                        let line = std::str::from_utf8(&line).unwrap();
                         prop_assert_eq!(line.lines().count(), 1);
-                        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+                        let value: serde_json::Value = serde_json::from_str(line).unwrap();
                         prop_assert_eq!(value["risk_band"].clone(), serde_json::json!(report.risk_band));
                     }
-                    prop_assert!(tail.poll(&scanner, &log_path, json, None, DEFAULT_MAX_INPUT_BYTES).await.unwrap().is_none());
+                    line.clear();
+                    tail.poll(&scanner, &log_path, mode, None, DEFAULT_MAX_INPUT_BYTES, &mut line).await.unwrap();
+                    prop_assert!(line.is_empty());
                 }
                 Ok(())
             });
@@ -225,21 +250,107 @@ mod tail_tests {
             ("", None, 0),
         ] {
             fs::write(&file, text).await.unwrap();
-            let line = tail
-                .poll(&scanner, &file, true, None, DEFAULT_MAX_INPUT_BYTES)
-                .await
-                .unwrap();
+            let mut line = Vec::new();
+            tail.poll(
+                &scanner,
+                &file,
+                Some(Disclosure::Masked),
+                None,
+                DEFAULT_MAX_INPUT_BYTES,
+                &mut line,
+            )
+            .await
+            .unwrap();
             assert_eq!(tail.last_code, code);
-            assert_eq!(line.is_some(), expected.is_some());
-            if let (Some(line), Some(expected)) = (line, expected) {
-                let report: serde_json::Value = serde_json::from_str(expected).unwrap();
+            assert_eq!(!line.is_empty(), expected.is_some());
+            if let Some(expected) = expected {
+                let line = std::str::from_utf8(&line).unwrap();
+                let mut report: serde_json::Value = serde_json::from_str(expected).unwrap();
+                let n = report["findings"].as_array().unwrap().len();
+                report["status"] = "complete".into();
+                report["findings_truncated"] = false.into();
+                for key in ["total_findings", "retained_findings", "disclosed_findings"] {
+                    report[key] = n.into();
+                }
+                assert!(line.ends_with('\n'));
                 assert_eq!(line.lines().count(), 1);
                 assert_eq!(
-                    serde_json::from_str::<serde_json::Value>(&line).unwrap(),
+                    serde_json::from_str::<serde_json::Value>(line).unwrap(),
                     report
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn exhaustion_after_matching_emits_no_band_or_success_code() {
+        struct Exhausted;
+        impl llm_guard_core::ScoringStrategy for Exhausted {
+            fn score(
+                &self,
+                _: &ScoreBreakdown,
+            ) -> Result<llm_guard_core::Score, llm_guard_core::ScanError> {
+                Err(llm_guard_core::ScanError::Resource("sensitive source"))
+            }
+        }
+        let scanner = CompiledScanner::builder()
+            .with_scoring(Exhausted)
+            .from_repository(&FileRuleRepository::bundled())
+            .unwrap();
+        let mut bytes = Vec::new();
+        let result = scan_and_write(
+            &scanner,
+            "ordinary",
+            Some(Disclosure::Standard),
+            None,
+            None,
+            &mut bytes,
+        )
+        .await;
+        assert!(result.is_err());
+        let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            record,
+            serde_json::json!({"status":"incomplete","reason":"resource_limit"})
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_flush_does_not_consume_a_snapshot() {
+        struct FailFlush;
+        impl Write for FailFlush {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("input");
+        fs::write(&path, "api key").await.unwrap();
+        let scanner = CompiledScanner::bundled().unwrap();
+        let mut state = TailState {
+            last_snapshot: "old".into(),
+            last_code: 3,
+        };
+        let mode = Some(Disclosure::Standard);
+        assert!(state
+            .poll(&scanner, &path, mode, None, 100, &mut FailFlush)
+            .await
+            .is_err());
+        assert_eq!(state.last_code, 3);
+        assert_eq!(state.last_snapshot, "old");
+        let mut bytes = Vec::new();
+        state
+            .poll(&scanner, &path, mode, None, 100, &mut bytes)
+            .await
+            .unwrap();
+        assert_eq!(state.last_snapshot, "api key");
+        assert_eq!(bytes.last(), Some(&10));
+        let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(record["status"], "complete");
+        assert!(record["findings"][0].get("excerpt").is_none());
     }
 
     #[tokio::test]
@@ -252,7 +363,14 @@ mod tail_tests {
         let repo = FileRuleRepository::new(workspace_rules_dir());
         let scanner = CompiledScanner::builder().from_repository(&repo).unwrap();
         let err = TailState::default()
-            .poll(&scanner, &path, false, None, DEFAULT_MAX_INPUT_BYTES)
+            .poll(
+                &scanner,
+                &path,
+                None,
+                None,
+                DEFAULT_MAX_INPUT_BYTES,
+                &mut std::io::sink(),
+            )
             .await
             .expect_err("tailing oversized file should return an error");
 
@@ -269,7 +387,14 @@ mod tail_tests {
         let repo = FileRuleRepository::new(workspace_rules_dir());
         let scanner = CompiledScanner::builder().from_repository(&repo).unwrap();
         let err = TailState::default()
-            .poll(&scanner, &path, false, None, DEFAULT_MAX_INPUT_BYTES)
+            .poll(
+                &scanner,
+                &path,
+                None,
+                None,
+                DEFAULT_MAX_INPUT_BYTES,
+                &mut std::io::sink(),
+            )
             .await
             .expect_err("invalid UTF-8 should bubble up from tailer");
 
@@ -288,7 +413,7 @@ mod tail_tests {
         let repo = FileRuleRepository::new(workspace_rules_dir());
         let scanner = CompiledScanner::builder().from_repository(&repo).unwrap();
         let err = TailState::default()
-            .poll(&scanner, &path, false, None, 4)
+            .poll(&scanner, &path, None, None, 4, &mut std::io::sink())
             .await
             .expect_err("limit smaller than file length should error");
 
@@ -408,6 +533,7 @@ async fn run() -> Result<i32> {
             pack_manifest,
             file,
             json,
+            disclosure,
             tail,
             with_llm,
             overrides,
@@ -428,7 +554,7 @@ async fn run() -> Result<i32> {
                 scanner,
                 ScanInputOptions {
                     file: file.as_deref(),
-                    json,
+                    json: json.then(|| disclosure.map(Disclosure::from).unwrap_or_default()),
                     tail,
                     with_llm,
                     overrides,
@@ -532,16 +658,21 @@ async fn scan_input(
         None
     };
 
+    let mut out = std::io::BufWriter::new(std::io::stdout());
     if tail {
         let file = file.ok_or_else(|| anyhow!("--tail requires --file to specify a path"))?;
         let mut state = TailState::default();
         loop {
-            if let Some(output) = state
-                .poll(&scanner, file, json, llm_client.as_ref(), max_input_bytes)
-                .await?
-            {
-                writeln!(std::io::stdout(), "{output}")?;
-            }
+            state
+                .poll(
+                    &scanner,
+                    file,
+                    json,
+                    llm_client.as_ref(),
+                    max_input_bytes,
+                    &mut out,
+                )
+                .await?;
             tokio::select! {
                 _ = sleep(Duration::from_secs(2)) => {},
                 signal = signal::ctrl_c() => {
@@ -555,17 +686,7 @@ async fn scan_input(
         let text = read_input(file, max_input_bytes)
             .await
             .with_context(|| "failed to read input for scanning")?;
-        let report = scan_with_verdict(&scanner, &text, llm_client.as_ref()).await?;
-        let rendered = render_report(
-            &report,
-            if json {
-                OutputFormat::Json
-            } else {
-                OutputFormat::Human
-            },
-        )?;
-        writeln!(std::io::stdout(), "{rendered}")?;
-        Ok(exit_code_for_band(report.risk_band))
+        scan_and_write(&scanner, &text, json, llm_client.as_ref(), None, &mut out).await
     }
 }
 
@@ -596,12 +717,30 @@ async fn read_input(path: Option<&Path>, max_input_bytes: usize) -> Result<Strin
     }
 }
 
-async fn scan_with_verdict(
+async fn scan_and_write(
     scanner: &CompiledScanner,
     text: &str,
+    json: Option<Disclosure>,
     client: Option<&ReviewService>,
-) -> Result<ScanReport> {
-    let mut report = scanner.scan(text)?;
+    tail_path: Option<&Path>,
+    out: &mut impl Write,
+) -> Result<i32> {
+    let format = if tail_path.is_some() {
+        JsonFormat::Line
+    } else {
+        JsonFormat::Pretty
+    };
+    let disclosure = json.unwrap_or(Disclosure::Masked);
+    let mut report = match scanner.scan_with_disclosure(text, disclosure) {
+        Ok(report) => report,
+        Err(error) => {
+            if json.is_some() {
+                format.write_report(&mut *out, Err(&error), disclosure)?;
+                out.flush()?;
+            }
+            return Err(error.into());
+        }
+    };
     if let Some(client) = client {
         match client.review(text, &report).await {
             Ok(verdict) => report.llm_verdict = Some(verdict),
@@ -609,7 +748,16 @@ async fn scan_with_verdict(
             Err(_) => eprintln!("Warning: LLM verdict unavailable. Returning the local scan."),
         }
     }
-    Ok(report)
+    if json.is_some() {
+        format.write_report(&mut *out, Ok(&report), disclosure)?;
+    } else {
+        if let Some(path) = tail_path {
+            writeln!(out, "\n=== {} ===", path.display())?;
+        }
+        writeln!(out, "{}", render_report(&report, OutputFormat::Human)?)?;
+    }
+    out.flush()?;
+    Ok(exit_code_for_band(report.risk_band))
 }
 
 #[derive(Default)]
@@ -623,24 +771,18 @@ impl TailState {
         &mut self,
         scanner: &CompiledScanner,
         path: &Path,
-        json: bool,
+        json: Option<Disclosure>,
         client: Option<&ReviewService>,
         max_input_bytes: usize,
-    ) -> Result<Option<String>> {
+        out: &mut impl Write,
+    ) -> Result<()> {
         let contents = read_input(Some(path), max_input_bytes).await?;
         if contents == self.last_snapshot {
-            return Ok(None);
+            return Ok(());
         }
-        let report = scan_with_verdict(scanner, &contents, client).await?;
-        let output = if json {
-            render_report(&report, OutputFormat::JsonLine)?
-        } else {
-            let rendered = render_report(&report, OutputFormat::Human)?;
-            format!("\n=== {} ===\n{}", path.display(), rendered)
-        };
-        self.last_code = exit_code_for_band(report.risk_band);
+        self.last_code = scan_and_write(scanner, &contents, json, client, Some(path), out).await?;
         self.last_snapshot = contents;
-        Ok(Some(output))
+        Ok(())
     }
 }
 

@@ -43,6 +43,12 @@ Resolve each setting from explicit flags, environment, an explicitly trusted fil
 4. On failure before replacement leave the source intact and clean up newly staged entries only when owned by this transaction. After replacement, roll back via compatible environment references and sanitized previous settings. Never reconstruct plaintext files or remove pre-existing Keychain entries.
 5. Rehearse with synthetic credentials, offline mocks and both application entry points. Compare effective destinations, disclosure limits, pack identities and score changes before switching defaults.
 
+## Streaming JSON in source builds
+
+The source CLI and browser now omit finding excerpts by default. Allow an absent `excerpt` key or use `scan --json --disclosure masked` on the CLI. Accept the new [completeness and count fields](USAGE.md#finding-limits-in-source-builds). Only consume a fully parsed record with `status` equal to `complete` and a matching process exit for single scans. For tail mode, require a terminating newline and check each record separately. Pre-scan errors can still yield no JSON. The versioned schema and provider statuses remain planned.
+
+Rust callers can pass `scanner.scan_with_disclosure(text, mode).as_ref()` to `JsonFormat::Pretty.write_report`. For candidate scoring use `score_v2_with_disclosure` and `JsonFormat::Line.write_v2` with a `ScorePolicy`. Candidate counts use reconciled winners. The separate `suppressed_matches` count covers duplicate evidence. Both formats write one newline-terminated record. Flush the destination and check the scan result separately from the write result. The writer can withhold prepared excerpts but cannot reconstruct omitted ones. Keep `scan` and `render_report` together for legacy replay.
+
 ## Consumer changes
 
 Use minimal disclosure for score, band and counts. Standard adds rule IDs, weights, spans and breakdown. Masked adds explicitly requested filtered excerpts. Provider sharing has its own controls. Consumers must check the schema major version, status and exit before trusting a score. Ignore additive fields within compatible versions.

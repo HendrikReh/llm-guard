@@ -31,9 +31,16 @@ fn bundled_scanner_and_cli_match_legacy_reports() {
         let rendered = render_report(&report, OutputFormat::Json).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&rendered).unwrap(), expected);
 
+        let mut expected = expected;
+        let n = expected["findings"].as_array().unwrap().len();
+        expected["status"] = "complete".into();
+        expected["findings_truncated"] = false.into();
+        for key in ["total_findings", "retained_findings", "disclosed_findings"] {
+            expected[key] = n.into();
+        }
         let result = cargo_bin_cmd!("llm-guard-cli")
             .env_clear()
-            .args(["scan", "--json"])
+            .args(["scan", "--json", "--disclosure", "masked"])
             .write_stdin(input)
             .assert()
             .code(exit)

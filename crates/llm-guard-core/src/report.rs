@@ -1,3 +1,6 @@
+mod stream;
+pub use stream::{Disclosure, JsonFormat};
+
 use std::fmt::Write;
 
 use serde::Serialize;

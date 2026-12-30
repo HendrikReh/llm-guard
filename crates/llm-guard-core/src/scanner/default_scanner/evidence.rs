@@ -112,11 +112,16 @@ impl CompiledRules {
     }
 }
 impl Evidence<'_> {
-    pub(super) fn findings(self, compiled: &CompiledRules, input: &str) -> Vec<Finding> {
+    pub(super) fn findings(
+        self,
+        compiled: &CompiledRules,
+        input: &str,
+        excerpts: bool,
+    ) -> Vec<Finding> {
         if self.retained.is_empty() {
             return Vec::new();
         }
-        let masked = crate::privacy::mask_sensitive(input);
+        let masked = excerpts.then(|| crate::privacy::mask_sensitive(input));
         self.retained
             .into_sorted_vec()
             .into_iter()
@@ -126,7 +131,10 @@ impl Evidence<'_> {
                     rule_id: id.to_owned(),
                     weight: rule.weight,
                     span: (start, end),
-                    excerpt: extract_excerpt(&masked, (start, end), rule.window),
+                    excerpt: masked
+                        .as_deref()
+                        .map(|text| extract_excerpt(text, (start, end), rule.window))
+                        .unwrap_or_default(),
                 }
             })
             .collect()
@@ -273,6 +281,21 @@ mod tests {
                     serde_json::to_value(&report.findings).unwrap(),
                     serde_json::to_value(&full[..cap.min(full.len())]).unwrap()
                 );
+                let mut out = Vec::new();
+                crate::JsonFormat::Pretty
+                    .write_report(&mut out, Ok(&report), crate::Disclosure::Masked)
+                    .unwrap();
+                let record: serde_json::Value = serde_json::from_slice(&out).unwrap();
+                assert_eq!(record["status"], "complete");
+                assert_eq!(record["total_findings"], full.len());
+                assert_eq!(record["retained_findings"], cap.min(full.len()));
+                // Compare f32 values after the same JSON decimal round trip.
+                let reference: serde_json::Value = serde_json::from_slice(
+                    &serde_json::to_vec(&(&breakdown, &full[..cap.min(full.len())])).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(record["breakdown"], reference[0]);
+                assert_eq!(record["findings"], reference[1]);
                 if cap < full.len() {
                     let json: serde_json::Value = serde_json::from_str(
                         &render_report(&report, OutputFormat::JsonLine).unwrap(),

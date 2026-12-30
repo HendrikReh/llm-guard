@@ -1,6 +1,6 @@
 use llm_guard_core::{
-    CompiledScanner, Detector, FindingLimit, RiskBand, RiskConfig, RiskThresholds, Rule, RuleId,
-    RuleKind, RulePack, ScanError, ScorePolicy, Span,
+    CompiledScanner, Detector, Disclosure, FindingLimit, JsonFormat, RiskBand, RiskConfig,
+    RiskThresholds, Rule, RuleId, RuleKind, RulePack, ScanError, ScorePolicy, Span,
 };
 use proptest::prelude::*;
 use std::cmp::Reverse;
@@ -121,7 +121,28 @@ fn no_score_on_late_detector_error() {
         .with_detector(RuleId::new("A".into()).unwrap(), InvalidTail)
         .build(&[rule("A", "a", 100.)])
         .unwrap();
-    assert!(matches!(s.score_v2("aaa"), Err(ScanError::Detector)));
+    let candidate = s.score_v2("aaa");
+    let legacy = s.scan("aaa");
+    assert!(matches!(candidate, Err(ScanError::Detector)));
+    let mut out = Vec::new();
+    JsonFormat::Line
+        .write_v2(
+            &mut out,
+            candidate.as_ref(),
+            ScorePolicy::default(),
+            Disclosure::Masked,
+        )
+        .unwrap();
+    JsonFormat::Line
+        .write_report(&mut out, legacy.as_ref(), Disclosure::Minimal)
+        .unwrap();
+    let expected = serde_json::json!({"status":"incomplete","reason":"detector"});
+    let records: Vec<serde_json::Value> = std::str::from_utf8(&out)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(records, [expected.clone(), expected]);
 }
 
 proptest! {
@@ -159,7 +180,19 @@ proptest! {
         prop_assert_eq!(v.total_findings, input.len() as u64);
         expected.truncate(cap);
         let visible: Vec<_> = v.findings.iter().map(|f| (f.span.0, f.contribution_hundredths)).collect();
-        prop_assert_eq!(visible, expected);
+        prop_assert_eq!(&visible, &expected);
+        let mut bytes = Vec::new();
+        JsonFormat::Line.write_v2(&mut bytes, Ok(&v), ScorePolicy::default(), Disclosure::Standard).unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        prop_assert_eq!(&record["status"], "complete");
+        prop_assert_eq!(&record["adjusted_hundredths"], total);
+        prop_assert_eq!(&record["total_findings"], input.len());
+        prop_assert_eq!(&record["retained_findings"], expected.len());
+        prop_assert_eq!(&record["findings_truncated"], input.len() > cap);
+        let rows: Vec<_> = record["findings"].as_array().unwrap().iter().map(|f|
+            (f["span"][0].as_u64().unwrap() as usize, f["contribution_hundredths"].as_u64().unwrap() as u16)
+        ).collect();
+        prop_assert_eq!(rows, expected);
         rules.reverse();
         let other = scanner(&rules, cap);
         prop_assert_eq!(&v, &other.score_v2(&input).unwrap());

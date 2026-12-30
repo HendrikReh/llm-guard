@@ -66,9 +66,12 @@ def run_case(binary, name, text, source, mode, runs, home):
             if mode == "json":
                 report = json.loads(output)
                 retained = len(report["findings"])
-                count = report.get("total_findings", retained)
-                if (report.get("retained_findings", retained) != retained
-                        or report.get("findings_truncated", False) != (count > retained)):
+                count = report["total_findings"]
+                if (report["status"] != "complete"
+                        or report["retained_findings"] != retained
+                        or report["disclosed_findings"] != retained
+                        or any("excerpt" in row for row in report["findings"])
+                        or report["findings_truncated"] != (count > retained)):
                     raise ValueError("inconsistent retention metadata")
                 valid = (report["normalized_len"] == len(text)
                          and {"low": 0, "medium": 2, "high": 3}[report["risk_band"]] == status

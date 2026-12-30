@@ -95,7 +95,11 @@ for (const input of [
 ]) {
   const result = spawnSync(cli, ["scan", "--json"], { input, encoding: "utf8" });
   assert.ok([0, 2, 3].includes(result.status), result.error?.message ?? result.stderr);
-  assert.deepEqual(JSON.parse(await scan(input)), JSON.parse(result.stdout));
+  const report = JSON.parse(await scan(input));
+  assert.deepEqual(report, JSON.parse(result.stdout));
+  assert.equal(report.status, "complete");
+  assert.equal(report.disclosed_findings, report.findings.length);
+  assert.ok(report.findings.every(row => !("excerpt" in row)));
 }
 await assert.rejects(scan("a".repeat(4097)), /size limit/);
 console.log("Browser and CLI reports agree. Browser size limit passed.");

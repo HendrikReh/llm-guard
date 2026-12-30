@@ -48,11 +48,32 @@ Omit `--file` to read stdin until EOF. Input must be UTF-8. Both paths enforce t
 
 ### Finding limits in source builds
 
-Local scans count and score every match. They retain the first 100 by descending weight, then starting byte and rule ID. This is separate from the provider sharing limit. Human output shows how many matches were retained whenever the report omits any. JSON and JSON Lines then include `total_findings`, `retained_findings` and `findings_truncated: true`. For an untruncated report both counts equal the length of `findings` and the existing JSON shape is unchanged.
+Local scans count and score every match. They retain the first 100 by descending weight, then starting byte and rule ID. This is separate from the provider sharing limit. Human output shows how many matches were retained whenever the report omits any. Complete JSON and JSON Lines records always report four values.
+
+| Field | Meaning |
+| --- | --- |
+| `total_findings` | All matches counted by the scorer |
+| `retained_findings` | Highest-ranked matches kept in memory |
+| `findings_truncated` | True if the retention limit dropped individual rows |
+| `disclosed_findings` | Rows emitted under the local disclosure setting |
+
+For example, a dense scan can be `complete` with 125,000 matches, 100 retained rows and zero disclosed rows. A truncated list still has the full score. A scanner failure produces `status: incomplete` with a reason and no score, band or partial totals. Treat that as an operational failure (exit 1). Invalid configuration, rule compilation or input rejection can still fail before a record exists.
 
 Rust callers can set the limit with `CompiledScanner::builder().with_finding_limit(FindingLimit::new(25)?).from_repository(&repo)?`. A limit of zero preserves the score and family counts without retaining excerpts. Inspect `report.total_findings()`, `report.retained_findings()` and `report.findings_truncated()` to distinguish an empty list from a clean scan.
 
 For ordered local v1 rules, see [pack pinning and composition](RULE_AUTHORING.md#pin-and-compose-v1-packs).
+
+### Local JSON disclosure in source builds
+
+<!-- check-cli: source 2 2 2 -->
+
+```sh
+llm-guard-cli scan --json --file examples/chat.txt
+llm-guard-cli scan --json --disclosure minimal --file examples/chat.txt
+llm-guard-cli scan --json --disclosure masked --file examples/chat.txt
+```
+
+The default `standard` includes finding metadata, family contributions, the breakdown and any model verdict. It omits local excerpts. `minimal` keeps the status, score, band and counts only. `masked` adds filtered excerpts to standard output. Use `--disclosure` with `--json`, including in tail mode. Human reports and v0.10.0 JSON include masked excerpts. A model can repeat prompt text in its verdict. These settings affect only local output. [Provider sharing settings](SECURITY.md) control what leaves the machine.
 
 ### Input limit
 
@@ -79,19 +100,19 @@ max_input_bytes = 2000000
 llm-guard-cli scan --file examples/chat.txt --tail --json
 ```
 
-The scanner checks the whole file every two seconds and skips unchanged content. The first nonempty snapshot produces a report. A change to an empty file after that also produces a report. Each JSON report occupies one line. Human reports include a file banner. Ctrl+C returns the most recent exit code, or zero if no scan ran.
+The scanner checks the whole file every two seconds and skips unchanged content. The first nonempty snapshot produces a report. A change to an empty file after that also produces a report. Each JSON report occupies one line. The source CLI flushes each changed snapshot before updating the last successful exit code. Ignore a partial final line or failed write. Human reports include a file banner. Ctrl+C returns the most recent exit code, or zero if no scan ran.
 
 The byte limit applies to the whole file on every poll. Restart the scanner to reload a custom rule pack. With a live model, each changed snapshot can incur another request.
 
 ## JSON and exit codes
 
-A single `scan --json` writes one formatted JSON object to stdout. Diagnostics go to stderr. The report includes the following fields.
+A single `scan --json` writes one formatted JSON object to stdout. Diagnostics go to stderr. The table covers a successful v0.10.0 or standard source report. Source builds also include [status and counts](#finding-limits-in-source-builds).
 
 | Field | Meaning |
 | --- | --- |
 | `risk_score`, `risk_band` | Heuristic score and lowercase band |
 | `normalized_len` | Unicode scalar count used for length normalization |
-| `findings` | Matched rule IDs, original weights, excerpts and half-open UTF-8 byte spans `[start, end)` |
+| `findings` | Matched rule IDs, original weights, optional masked excerpts and half-open UTF-8 byte spans `[start, end)` |
 | `family_contributions` | Per-family counts and raw and adjusted weights |
 | `breakdown` | Totals, length factor and family breakdown |
 | `llm_verdict` | `null` or a model response with `label`, `rationale` and `mitigation` |
@@ -103,7 +124,7 @@ This shell example requires `jq` and handles nonzero scan results even with `set
 ```sh
 scan_status=0
 report=$(llm-guard-cli scan --file examples/chat.txt --json) || scan_status=$?
-band=$(printf '%s\n' "$report" | jq -er '.risk_band') || exit 1
+band=$(printf '%s\n' "$report" | jq -er 'select((.status // "complete") == "complete") | .risk_band') || exit 1
 case "$scan_status/$band" in
   0/low)    echo "Low score" ;;
   2/medium) echo "Review the prompt" ; exit 2 ;;
