@@ -270,6 +270,21 @@ impl RiskConfig {
 }
 
 impl ScanReport {
+    /// All evidence counted by the scorer, including omitted findings.
+    pub fn total_findings(&self) -> usize {
+        self.score_breakdown
+            .family_contributions
+            .iter()
+            .fold(0usize, |n, f| n.saturating_add(f.occurrences))
+            .max(self.findings.len())
+    }
+    pub fn retained_findings(&self) -> usize {
+        self.findings.len()
+    }
+    pub fn findings_truncated(&self) -> bool {
+        self.total_findings() > self.retained_findings()
+    }
+
     /// Construct a report while computing the derived risk band.
     pub fn new(
         risk_score: f32,

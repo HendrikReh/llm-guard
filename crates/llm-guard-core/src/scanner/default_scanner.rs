@@ -1,17 +1,23 @@
-use std::{cmp::Ordering, collections::BTreeMap, sync::Arc};
+#[cfg(any(test, feature = "bench-internals"))]
+use super::{FamilyContribution, Finding, ScoreBreakdown};
+use super::{FindingLimit, RuleFamily, RuleId};
+use std::sync::Arc;
+#[cfg(any(test, feature = "bench-internals"))]
+use std::{cmp::Ordering, collections::BTreeMap};
+mod evidence;
 
 use aho_corasick::AhoCorasick;
 
 use anyhow::Result;
 use regex::Regex;
 
-use super::{
-    FamilyContribution, Finding, RiskConfig, Rule, RuleKind, RuleRepository, RuleSourceError,
-    ScanError, ScanReport, Scanner, ScoreBreakdown, Span,
-};
 #[cfg(test)]
 use super::{RiskBand, RiskThresholds};
-use tracing::{debug, instrument, trace};
+use super::{
+    RiskConfig, Rule, RuleKind, RuleRepository, RuleSourceError, ScanError, ScanReport, Scanner,
+    Span,
+};
+use tracing::{debug, instrument};
 
 const DEFAULT_CONTEXT_WINDOW: usize = 64;
 const MAX_EXCERPT_CHARS: usize = 240;
@@ -20,14 +26,21 @@ const MAX_EXCERPT_CHARS: usize = 240;
 pub struct CompiledScanner {
     compiled: CompiledRules,
     config: RiskConfig,
+    limit: FindingLimit,
 }
 
 /// Construct a scanner from an explicit pack, a file repository or bundled rules.
 #[derive(Default)]
 pub struct ScannerBuilder {
     config: RiskConfig,
+    limit: FindingLimit,
 }
 impl ScannerBuilder {
+    /// Set how many top findings to retain. Zero produces only aggregates.
+    pub fn with_finding_limit(mut self, limit: FindingLimit) -> Self {
+        self.limit = limit;
+        self
+    }
     pub fn with_config(mut self, config: RiskConfig) -> Self {
         self.config = config;
         self
@@ -37,6 +50,7 @@ impl ScannerBuilder {
         Ok(CompiledScanner {
             compiled: CompiledRules::compile(rules)?,
             config: self.config,
+            limit: self.limit,
         })
     }
     pub fn from_repository(
@@ -50,7 +64,10 @@ impl CompiledScanner {
     #[cfg(feature = "bench-internals")]
     #[doc(hidden)]
     pub fn bench_find(&self, input: &str) -> Result<Vec<Finding>, ScanError> {
-        CompiledRules::find(&self.compiled, input)
+        Ok(self
+            .compiled
+            .collect(input, *self.limit.get())?
+            .findings(&self.compiled, input))
     }
     #[cfg(feature = "bench-internals")]
     #[doc(hidden)]
@@ -64,7 +81,7 @@ impl CompiledScanner {
         Self::builder().from_repository(&super::file_repository::FileRuleRepository::bundled())
     }
     pub fn scan(&self, input: &str) -> Result<ScanReport, ScanError> {
-        self.compiled.scan(input, &self.config)
+        self.compiled.scan(input, &self.config, *self.limit.get())
     }
     /// Read a fresh snapshot, keeping this scanner usable if compilation fails.
     pub fn reload(
@@ -85,8 +102,10 @@ pub struct DefaultScanner<R: RuleRepository> {
 }
 
 struct CompiledRules {
-    keywords: Option<(AhoCorasick, Vec<Rule>)>,
-    patterns: Vec<(Regex, Rule)>,
+    rules: Vec<Rule>,
+    families: Vec<RuleFamily>,
+    keywords: Option<AhoCorasick>,
+    patterns: Vec<(Regex, usize)>,
 }
 
 impl<R: RuleRepository> DefaultScanner<R> {
@@ -139,7 +158,7 @@ where
             }
         };
 
-        Ok(compiled.scan(input, &self.config)?)
+        Ok(compiled.scan(input, &self.config, *FindingLimit::default().get())?)
     }
 }
 impl CompiledRules {
@@ -154,99 +173,47 @@ impl CompiledRules {
                 return Err(RuleSourceError::Duplicate(rule.id.clone()).into());
             }
         }
-        Ok(CompiledRules {
-            keywords: Self::compile_keyword_automaton(rules)?,
-            patterns: Self::compile_regex_rules(rules)?,
+        // Aho-Corasick pattern IDs index the keyword prefix directly.
+        // Stable partition keeps the original keyword tie-breaking order.
+        let mut rules = rules.to_vec();
+        rules.sort_by_key(|r| r.kind == RuleKind::Regex);
+        let prefix = rules.partition_point(|r| r.kind == RuleKind::Keyword);
+        let keywords = if prefix == 0 {
+            None
+        } else {
+            Some(
+                AhoCorasick::new(rules[..prefix].iter().map(|r| &r.pattern))
+                    .map_err(|_| ScanError::Keywords)?,
+            )
+        };
+        let mut patterns = Vec::new();
+        let mut families = Vec::with_capacity(rules.len());
+        for (index, rule) in rules.iter().enumerate() {
+            families.push(RuleId::new(rule.id.clone())?.legacy_family()?);
+            if index >= prefix {
+                let regex = Regex::new(&rule.pattern)
+                    .map_err(|_| ScanError::Compilation(rule.id.clone()))?;
+                patterns.push((regex, index));
+            }
+        }
+        Ok(Self {
+            rules,
+            families,
+            keywords,
+            patterns,
         })
     }
 
-    fn compile_keyword_automaton(
-        rules: &[Rule],
-    ) -> Result<Option<(AhoCorasick, Vec<Rule>)>, ScanError> {
-        let keyword_rules: Vec<_> = rules
-            .iter()
-            .filter(|rule| matches!(rule.kind, RuleKind::Keyword))
-            .cloned()
-            .collect();
-        if keyword_rules.is_empty() {
-            return Ok(None);
-        }
-        let patterns: Vec<_> = keyword_rules
-            .iter()
-            .map(|rule| rule.pattern.clone())
-            .collect();
-        let automaton = AhoCorasick::new(patterns).map_err(|_| ScanError::Keywords)?;
-        Ok(Some((automaton, keyword_rules)))
-    }
-
-    fn compile_regex_rules(rules: &[Rule]) -> Result<Vec<(Regex, Rule)>, ScanError> {
-        let mut compiled = Vec::new();
-        for rule in rules
-            .iter()
-            .filter(|rule| matches!(rule.kind, RuleKind::Regex))
-        {
-            let regex =
-                Regex::new(&rule.pattern).map_err(|_| ScanError::Compilation(rule.id.clone()))?;
-            compiled.push((regex, rule.clone()));
-        }
-        Ok(compiled)
-    }
-
-    fn push_finding(findings: &mut Vec<Finding>, input: &str, rule: &Rule, span: Span) {
-        if span.0 >= span.1 {
-            return;
-        }
-        let excerpt = extract_excerpt(input, span, rule.window);
-        findings.push(Finding {
-            rule_id: rule.id.clone(),
-            span,
-            excerpt,
-            weight: rule.weight,
-        });
-    }
-
-    fn find(compiled: &CompiledRules, input: &str) -> Result<Vec<Finding>, ScanError> {
-        let mut findings = Vec::new();
-        let masked = once_cell::unsync::Lazy::new(|| crate::privacy::mask_sensitive(input));
-
-        if let Some((automaton, keyword_rules)) = &compiled.keywords {
-            trace!(count = keyword_rules.len(), "scanning keyword rules");
-            for mat in automaton.find_iter(input) {
-                let pattern_idx = mat.pattern();
-                if let Some(rule) = keyword_rules.get(pattern_idx.as_usize()) {
-                    let span = (mat.start(), mat.end());
-                    Self::push_finding(&mut findings, &masked, rule, span);
-                }
-            }
-        }
-
-        for (regex, rule) in &compiled.patterns {
-            trace!(rule_id = %rule.id, "scanning regex rule");
-            for capture in regex.find_iter(input) {
-                let span = (capture.start(), capture.end());
-                Self::push_finding(&mut findings, &masked, rule, span);
-            }
-        }
-
-        findings.sort_by(|a, b| {
-            b.weight
-                .partial_cmp(&a.weight)
-                .unwrap_or(Ordering::Equal)
-                .then_with(|| a.span.0.cmp(&b.span.0))
-                .then_with(|| a.rule_id.cmp(&b.rule_id))
-        });
-        for finding in &findings {
-            super::ByteSpan::in_text(input, finding.span)?;
-            finding.validate().map_err(|_| ScanError::Detector)?;
-        }
-
-        Ok(findings)
-    }
-
-    fn scan(&self, input: &str, config: &RiskConfig) -> Result<ScanReport, ScanError> {
-        let findings = Self::find(self, input)?;
+    fn scan(
+        &self,
+        input: &str,
+        config: &RiskConfig,
+        limit: usize,
+    ) -> Result<ScanReport, ScanError> {
+        let evidence = self.collect(input, limit)?;
         let normalized_len = input.chars().count();
-        let breakdown = score_findings(config, &findings, normalized_len);
+        let breakdown = evidence.score(config, normalized_len);
+        let findings = evidence.findings(self, input);
         let risk_score = breakdown.risk_score();
         debug!(findings = findings.len(), %risk_score, "scan completed");
 
@@ -259,6 +226,7 @@ impl CompiledRules {
         ))
     }
 }
+#[cfg(any(test, feature = "bench-internals"))]
 fn score_findings(config: &RiskConfig, findings: &[Finding], text_len: usize) -> ScoreBreakdown {
     let mut family_map: BTreeMap<String, FamilyContribution> = BTreeMap::new();
     let mut raw_total = 0.0;

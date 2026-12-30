@@ -11,9 +11,9 @@ The source CLI and Inspector now read `keychain_account` and `api_key_env` refer
 Close editors, inspect provider names and destinations yourself, and work in a private directory. Use one explicit file per invocation. Substitute `--config ./settings.toml` for general TOML, JSON or YAML with `llm.provider` and `llm.api_key`. The migration accepts named and bare-list provider YAML.
 
 ```sh
-llm-guard --providers-config ./providers.yaml config migrate --dry-run
-llm-guard --providers-config ./providers.yaml config migrate --apply --consent
-llm-guard --providers-config ./providers.yaml config migrate --rollback --consent
+llm-guard-cli --providers-config ./providers.yaml config migrate --dry-run
+llm-guard-cli --providers-config ./providers.yaml config migrate --apply --consent
+llm-guard-cli --providers-config ./providers.yaml config migrate --rollback --consent
 ```
 
 Preview is the default. It counts keys without opening Keychain or contacting a provider. Apply creates and verifies fresh endpoint-bound accounts, rewrites the file privately and atomically, and normalizes formatting, dropping comments. Keep the adjacent `.llm-guard-import` receipt. It stores a transaction ID and a digest of the sanitized replacement. Concurrent changes stop the operation. Do not edit the file between import and rollback.

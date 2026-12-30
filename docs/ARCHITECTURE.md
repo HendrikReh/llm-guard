@@ -70,7 +70,7 @@ The [browser entry point](../crates/llm-guard-web/src/lib.rs) uses the bundled r
 - **Rule Repositories** — The `RuleRepository` trait lets us source detection rules from files, memory, or a remote service without touching scanner internals. `FileRuleRepository` caches parsed rules with `OnceCell`. The CLI calls `DefaultScanner::prepare` before reading input to compile and reuse matchers across snapshots.
 - **Scoring Heuristics** — `ScoreBreakdown` tracks raw vs. adjusted weight, a per-family contribution list, and the length normalisation factor. A dampening factor (default `0.5`) reduces the impact of repeated hits in the same rule family.
 - **Input limit** — The CLI reads stdin and files in 8 KB chunks and rejects oversized or invalid UTF-8 input. Tail mode uses the same [configurable limit](USAGE.md#input-limit), which defaults to 1,000,000 bytes.
-- **Provider requests** — [ReviewOptions](../crates/llm-guard-providers/src/llm/review.rs) masks the full input before applying `max_excerpt_chars` (default 800). It takes the first `max_findings` matches in descending weight order (default eight). A zero limit leaves an empty list. With `include_scan_details: false`, the serialized scan context contains only the excerpt. The local report retains all findings.
+- **Provider requests** — [ReviewOptions](../crates/llm-guard-providers/src/llm/review.rs) masks the full input before applying `max_excerpt_chars` (default 800). It takes the first `max_findings` matches in descending weight order (default eight). A zero limit leaves an empty list. With `include_scan_details: false`, the serialized scan context contains only the excerpt. The local report retains the highest-priority 100 findings by default and counts all matches.
 - **Model verdicts** — The Rig adapter falls back to `unknown` for some malformed responses. A failed call produces a warning and a local CLI report with a null verdict.
 - **Exit Codes** — Risk bands map to `0` (low), `2` (medium), and `3` (high). CI/CD pipelines can gate deployments by capturing these codes.
 
@@ -98,6 +98,12 @@ docs/
   ARCHITECTURE.md         # this file
   RULE_AUTHORING.md       # rule authoring guidance
 ```
+
+## Bounded local evidence
+
+The [collector](../crates/llm-guard-core/src/scanner/default_scanner/evidence.rs) merges one Aho-Corasick cursor with the regex cursors in byte order. A bounded heap keeps the best spans and rule references. The scorer records counts and the first position of each family within a weight group. Replaying those groups in descending weight order preserves the legacy floating-point addition order, including full versus dampened contributions. Memory for evidence depends on the compiled rules and retention limit. Input and its masked representation still scale with input bytes.
+
+Masking runs once after selection when at least one finding survives. Local reports preserve the original UTF-8 byte offsets. See [finding limits](USAGE.md#finding-limits-in-source-builds).
 
 ## Target architecture for v1
 

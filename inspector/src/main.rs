@@ -324,13 +324,17 @@ impl Inspector {
                         breakdown.adjusted_total, breakdown.length_factor
                     )),
             )
-            .child(
-                div()
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .pt_3()
-                    .child(format!("Findings   {}", report.findings.len())),
-            );
+            .child(div().border_t_1().border_color(theme.border).pt_3().child(
+                if report.findings_truncated() {
+                    format!(
+                        "Findings   {} of {}",
+                        report.retained_findings(),
+                        report.total_findings()
+                    )
+                } else {
+                    format!("Findings   {}", report.total_findings())
+                },
+            ));
         if report.findings.is_empty() {
             panel = panel.child(
                 div()

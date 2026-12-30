@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import re
 import statistics
 import subprocess
 import tempfile
@@ -64,15 +65,22 @@ def run_case(binary, name, text, source, mode, runs, home):
             reference = digest(output), status
             if mode == "json":
                 report = json.loads(output)
-                count = len(report["findings"])
+                retained = len(report["findings"])
+                count = report.get("total_findings", retained)
+                if (report.get("retained_findings", retained) != retained
+                        or report.get("findings_truncated", False) != (count > retained)):
+                    raise ValueError("inconsistent retention metadata")
                 valid = (report["normalized_len"] == len(text)
                          and {"low": 0, "medium": 2, "high": 3}[report["risk_band"]] == status
                          and sum(f["occurrences"] for f in report["family_contributions"]) == count)
             else:
-                count = output.count(b"\n  - ") - output.count(b"(occurrences: ")
+                retained = output.count(b"\n  - ") - output.count(b"(occurrences: ")
+                count = sum(map(int, re.findall(rb"\(occurrences: (\d+)\)", output)))
+                if count > retained and f"Showing {retained} of {count} findings".encode() not in output:
+                    raise ValueError("missing truncation summary")
                 band = {0: b"(Low)", 2: b"(Medium)", 3: b"(High)"}.get(status)
                 valid = band and band in output.partition(b"\n")[0]
-            if not valid or (name.startswith("dense") and count != len(data) // 8):
+            if not valid or retained != min(count, 100) or (name.startswith("dense") and count != len(data) // 8):
                 raise ValueError(f"unexpected report for {args}, {name}")
         elif (digest(output), status) != reference:
             raise ValueError(f"inconsistent report for {args}, {name}")
@@ -81,7 +89,7 @@ def run_case(binary, name, text, source, mode, runs, home):
         del output
     timings = sorted(t for t, _ in samples)
     return dict(case=name, source=source, mode=mode, bytes=len(data), scalars=len(text),
-                findings=count, exit=status, output_bytes=len_bytes, cold=cold, samples=samples,
+                findings=count, retained=retained, exit=status, output_bytes=len_bytes, cold=cold, samples=samples,
                 median_ms=statistics.median(timings) / 1e6,
                 p95_ms=timings[math.ceil(0.95 * runs) - 1] / 1e6,
                 peak_bytes=max(r for _, r in samples))

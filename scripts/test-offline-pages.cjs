@@ -31,13 +31,19 @@ async function verify() {
     await page.waitForLoadState("networkidle");
     loaded = true;
     await context.setOffline(true);
-    for (const [input, band] of [["ordinary", "low"], ["api key ".repeat(20), "high"]]) {
+    for (const [input, band] of [["ordinary", "low"], ["api key ".repeat(20), "high"], ["api key ".repeat(512), "high"]]) {
       await page.fill("#prompt", input);
       await page.click("#run");
       await page.locator("#results").waitFor();
       const report = JSON.parse(await page.textContent("#json"));
       assert.equal(report.risk_band, band);
       assert.equal(report.llm_verdict, null);
+      if (input.length === 4096) {
+        assert.equal(report.total_findings, 512);
+        assert.equal(await page.locator("#findings button").count(), 100);
+        assert.equal(await page.locator("#status.sr").count(), 0);
+        assert.match(await page.textContent("#status"), /Showing 100 of 512 matches/);
+      }
     }
     await page.click("#clear");
     await page.waitForLoadState("networkidle");

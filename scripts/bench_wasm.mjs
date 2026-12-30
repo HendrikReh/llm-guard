@@ -25,7 +25,12 @@ for (const [name, input] of [
   }
   const report = JSON.parse(output);
   assert.equal(report.normalized_len, max_input_chars());
-  assert.equal(report.findings.length, name === "dense" ? 512 : 0);
+  assert.equal(report.findings.length, name === "dense" ? 100 : 0);
+  if (name === "dense") {
+    assert.equal(report.total_findings, 512);
+    assert.equal(report.retained_findings, 100);
+    assert.equal(report.findings_truncated, true);
+  }
   const measured = samples.slice(2);
   const sorted = [...measured].sort((a, b) => a - b);
   cases.push({name, outputBytes: Buffer.byteLength(output), firstMs: samples[0],

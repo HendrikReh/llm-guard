@@ -37,6 +37,12 @@ llm-guard-cli --rules-dir ./rules scan --file examples/chat.txt
 
 Omit `--file` to read stdin until EOF. Input must be UTF-8. Both paths enforce the byte limit as the stream is read. By default the CLI uses the rules compiled into the binary. An explicit `--rules-dir` replaces the bundled rules. It must contain at least one rule in `keywords.txt` or `patterns.json`. See the [rule authoring guide](RULE_AUTHORING.md).
 
+### Finding limits in source builds
+
+Local scans count and score every match. They retain the first 100 by descending weight, then starting byte and rule ID. This is separate from the provider sharing limit. Human output shows how many matches were retained whenever the report omits any. JSON and JSON Lines then include `total_findings`, `retained_findings` and `findings_truncated: true`. For an untruncated report both counts equal the length of `findings` and the existing JSON shape is unchanged.
+
+Rust callers can set the limit with `CompiledScanner::builder().with_finding_limit(FindingLimit::new(25)?).from_repository(&repo)?`. A limit of zero preserves the score and family counts without retaining excerpts. Inspect `report.total_findings()`, `report.retained_findings()` and `report.findings_truncated()` to distinguish an empty list from a clean scan.
+
 ### Input limit
 
 The first supplied value wins.

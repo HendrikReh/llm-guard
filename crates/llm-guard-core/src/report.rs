@@ -32,7 +32,15 @@ fn render_human(report: &ScanReport) -> anyhow::Result<String> {
     writeln!(out, "Normalized Length: {} chars", report.normalized_len)?;
     writeln!(out)?;
 
-    if report.findings.is_empty() {
+    if report.findings_truncated() {
+        writeln!(
+            out,
+            "Showing {} of {} findings. All matches contributed to scoring.",
+            report.retained_findings(),
+            report.total_findings()
+        )?;
+    }
+    if report.total_findings() == 0 {
         writeln!(out, "No findings detected.")?;
     } else {
         writeln!(out, "Findings:")?;
@@ -96,6 +104,12 @@ struct JsonReport<'a> {
     risk_band: RiskBand,
     normalized_len: usize,
     findings: &'a [Finding],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_findings: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retained_findings: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    findings_truncated: Option<bool>,
     family_contributions: &'a [FamilyContribution],
     breakdown: &'a crate::scanner::ScoreBreakdown,
     llm_verdict: Option<&'a crate::scanner::LlmVerdict>,
@@ -108,6 +122,11 @@ impl<'a> From<&'a ScanReport> for JsonReport<'a> {
             risk_band: report.risk_band,
             normalized_len: report.normalized_len,
             findings: &report.findings,
+            total_findings: report.findings_truncated().then(|| report.total_findings()),
+            retained_findings: report
+                .findings_truncated()
+                .then(|| report.retained_findings()),
+            findings_truncated: report.findings_truncated().then_some(true),
             family_contributions: &report.score_breakdown.family_contributions,
             breakdown: &report.score_breakdown,
             llm_verdict: report.llm_verdict.as_ref(),

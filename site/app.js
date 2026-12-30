@@ -69,7 +69,7 @@ async function analyze() {
   try {
     const json = await scan(text);
     if (revision !== request) return;
-    const { risk_score, risk_band, findings, breakdown } = JSON.parse(json);
+    const { risk_score, risk_band, findings, breakdown, total_findings, findings_truncated } = JSON.parse(json);
     const band = risk_band[0].toUpperCase() + risk_band.slice(1) + " risk";
     const score = number(risk_score);
     byId("score").textContent = score;
@@ -87,8 +87,9 @@ async function analyze() {
       + " × length factor " + Number(breakdown.length_factor.toFixed(5))
       + (risk_score === 100 ? " (capped at 100)" : "");
     byId("json").textContent = json;
-    byId("status").className = "sr";
-    byId("status").textContent = band + ". Score " + score + " out of 100. Matches " + findings.length + ".";
+    byId("status").className = findings_truncated ? "" : "sr";
+    const counts = findings_truncated ? "Showing " + findings.length + " of " + total_findings + " matches." : "Matches " + findings.length + ".";
+    byId("status").textContent = band + ". Score " + score + " out of 100. " + counts;
     toggle.hidden = false;
     reportView(false);
   } catch {

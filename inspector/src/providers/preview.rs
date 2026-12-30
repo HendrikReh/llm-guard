@@ -373,7 +373,7 @@ impl Inspector {
         };
         let profile_name = format!("{}   /   {}", profile.name, profile.provider_name());
         // Only the dialog needs the uncapped count. Keep it out of the provider payload.
-        let total_findings = revision.report.findings.len();
+        let total_findings = revision.report.total_findings();
         let preview = request.map(|request| {
             cx.new(|cx| Preview::new(request, profile_name, total_findings, window, cx))
         });
