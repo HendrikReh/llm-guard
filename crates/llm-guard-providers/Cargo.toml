@@ -5,14 +5,18 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
+description = "Optional, explicitly prepared model reviews for LLM Guard"
+readme = "README.md"
+include = ["src/**", "README.md", "LICENSE", "rules/**", "tests/**", "examples/**", "benches/**"]
 
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
-llm-guard-core = { path = "../llm-guard-core" }
-llm-guard-credentials = { path = "../llm-guard-credentials" }
+llm-guard-core = { version = "0.10.0", path = "../llm-guard-core" }
+llm-guard-credentials = { version = "0.10.0", path = "../llm-guard-credentials" }
 reqwest.workspace = true
 tokio.workspace = true
 rig = { package = "rig-core", version = "0.43", default-features = false }

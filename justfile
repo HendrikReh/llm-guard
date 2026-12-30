@@ -82,3 +82,8 @@ pages-local:
     cargo build --locked -p llm-guard-cli
     bash scripts/build-pages.sh
     node scripts/test-pages.mjs
+
+# Build local library archives and run their examples without uploading.
+packages-local:
+    CARGO_TARGET_DIR="{{root_target}}" cargo package --locked --offline -p llm-guard-core -p llm-guard-credentials -p llm-guard-providers
+    python3 -B scripts/check_packages.py

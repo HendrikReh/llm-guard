@@ -83,10 +83,8 @@ impl FileRuleRepository {
 
     fn load_keywords(&self, seen: &mut HashSet<String>) -> Result<Vec<Rule>> {
         let mut rules = Vec::new();
-        let Some(content) = self.read_pack(
-            "keywords.txt",
-            include_str!("../../../../rules/keywords.txt"),
-        )?
+        let Some(content) =
+            self.read_pack("keywords.txt", include_str!("../../rules/keywords.txt"))?
         else {
             return Ok(rules);
         };
@@ -117,10 +115,8 @@ impl FileRuleRepository {
 
     fn load_patterns(&self, seen: &mut HashSet<String>) -> Result<Vec<Rule>> {
         let mut rules = Vec::new();
-        let Some(raw) = self.read_pack(
-            "patterns.json",
-            include_str!("../../../../rules/patterns.json"),
-        )?
+        let Some(raw) =
+            self.read_pack("patterns.json", include_str!("../../rules/patterns.json"))?
         else {
             return Ok(rules);
         };
@@ -238,7 +234,7 @@ DATA_EXFIL|30|Tries to exfiltrate secrets|api key
     #[test]
     fn loads_sample_rule_pack_from_repo() {
         let repo_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../rules")
+            .join("rules")
             .canonicalize()
             .expect("rules directory should exist");
         let repo = FileRuleRepository::new(repo_path);

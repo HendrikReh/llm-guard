@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn declared_case_and_original_offsets() {
         let mut pack: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../../rules/bundled.v1.json")).unwrap();
+            serde_json::from_str(include_str!("../../../rules/bundled.v1.json")).unwrap();
         for case in ["sensitive", "ascii_insensitive"] {
             for r in pack["rules"].as_array_mut().unwrap() {
                 if r["detector"] == "keyword" {

@@ -90,3 +90,11 @@ Choose the profile explicitly. OpenAI uses Responses. For the former `OpenAiClie
 The provider crate drops its direct `async-trait` dependency. Other dependencies can still pull it in. Rig stays for typed conversion under the [comparison decision](ADR/0007-provider-boundaries.md).
 
 Every live adapter requests at most 200 output tokens. Gemini now explicitly sets this field. Responses are capped at 1 MiB. The verdict must be a complete JSON object, optionally inside one closed code fence, containing only `label`, `rationale` and `mitigation`. Labels are case sensitive. Each explanation field requires 1–4,096 UTF-8 bytes with non-whitespace content. Only line feeds and tabs are permitted control characters. JSON5, automatic repair of truncated JSON and synthesized unknown verdicts have been removed from the review pipeline. A failed review leaves the local assessment intact.
+
+## Rehearse library packaging
+
+Use `just packages-local` on a clean checkout with cached dependencies, Python 3.13 or newer, stable Rust and rustup toolchain 1.95.0. Cargo packages and verifies all three library archives offline. A separate consumer extracts the archives, verifies metadata, license and rule bytes, resolves the unpublished crates locally, checks the scanner dependency tree and runs each README example on both compilers. Keep the matching version alongside each provider path dependency on a version bump. The workspace version still describes a development build. Assign a release version before publication.
+
+The workspace now declares MIT to match the shipped LICENSE, README and Inspector. The earlier workspace manifest also listed Apache-2.0 without a corresponding license file. Each library includes the project license. Cargo packages the linked rule sources in core as regular files. Preserve symlinks in source checkouts.
+
+On 2026-12-30 the crates.io API returned no exact record for [llm-guard-core](https://crates.io/api/v1/crates/llm-guard-core), [llm-guard-credentials](https://crates.io/api/v1/crates/llm-guard-credentials) or [llm-guard-providers](https://crates.io/api/v1/crates/llm-guard-providers). Recheck ownership, name availability and version before any separately authorized release. Publish core and credentials before providers and wait for index propagation. CLI and web packages are excluded from registry publication.

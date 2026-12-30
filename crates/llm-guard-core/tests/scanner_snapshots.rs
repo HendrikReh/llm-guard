@@ -4,12 +4,12 @@ use insta::assert_json_snapshot;
 use llm_guard_core::{CompiledScanner, FileRuleRepository};
 use serde_json::json;
 
-fn workspace_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+fn crate_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
 fn rules_dir() -> PathBuf {
-    workspace_root().join("rules")
+    crate_root().join("rules")
 }
 
 fn fixture_dir() -> PathBuf {

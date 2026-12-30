@@ -89,7 +89,7 @@ fn valid_key(s: &str) -> bool {
 
 impl RulePack {
     pub fn bundled() -> Result<Self, PackError> {
-        Self::from_json(include_bytes!("../../../../rules/bundled.v1.json"))
+        Self::from_json(include_bytes!("../../rules/bundled.v1.json"))
     }
 
     /// Enforce the input ceiling before buffering an entire file.

@@ -12,7 +12,7 @@ fn build(rules: &[Rule]) -> Result<CompiledScanner, ScanError> {
 
 #[test]
 fn exact_file_rule_pattern_and_keyword_limits() {
-    let mut bytes = include_bytes!("../../../rules/bundled.v1.json").to_vec();
+    let mut bytes = include_bytes!("../rules/bundled.v1.json").to_vec();
     bytes.resize(5 * 1024 * 1024, b' ');
     RulePack::read(bytes.as_slice()).unwrap();
     bytes.push(b' ');
