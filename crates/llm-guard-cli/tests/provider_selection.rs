@@ -181,3 +181,43 @@ fn user_profiles_are_shared_and_an_explicit_file_replaces_them() {
         .success()
         .stdout(contains("unavailable"));
 }
+
+#[test]
+#[ignore = "requires loopback networking"]
+fn local_commands_ignore_ambient_live_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let path = dir.path().join("profiles.yaml");
+    fs::write(&path, format!(
+        "default_provider: desk\nproviders:\n  - name: desk\n    provider: ollama\n    model: mock\n    endpoint: {endpoint}\n"
+    )).unwrap();
+    for args in [
+        &["scan", "--json"][..],
+        &["health", "--dry-run"][..],
+        &["health", "--provider", "noop"][..],
+        &["scan", "--with-llm", "--provider", "noop", "--json"][..],
+    ] {
+        let result = cli(dir.path())
+            .env("LLM_GUARD_PROVIDER", "desk")
+            .env("LLM_GUARD_ENDPOINT", &endpoint)
+            .env("LLM_GUARD_API_KEY", "synthetic-ambient")
+            .arg("--providers-config")
+            .arg(&path)
+            .args(args)
+            .write_stdin("ordinary")
+            .assert();
+        assert_no_connections(&listener);
+        let result = result.success();
+        if args[0] == "scan" {
+            let report: serde_json::Value =
+                serde_json::from_slice(&result.get_output().stdout).unwrap();
+            assert_eq!(
+                report["llm_verdict"]["label"].as_str(),
+                (args.len() > 2).then_some("unavailable")
+            );
+        } else {
+            result.stdout(contains("ok"));
+        }
+    }
+}

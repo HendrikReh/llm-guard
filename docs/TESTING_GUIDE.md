@@ -914,3 +914,9 @@ The native crate has a separate lockfile. Run `cargo test --locked --manifest-pa
 [Golden JSON reports](../crates/llm-guard-cli/tests/fixtures/v0.10.0/) were captured from the unchanged v0.10.0 CLI at scanner revision `5b27698`, using bundled rules, UTF-8 stdin without a trailing newline and no provider. Run `cargo test --locked -p llm-guard-cli legacy` to compare both the core renderer and the CLI, including offsets, breakdown and exit status. The tail test calls the polling method directly to avoid timing-dependent sleeps.
 
 Lowercasing the first letter of the medium fixture adds a keyword match at the regex span, raising 55 to 61.25. Padding the Unicode low case to 800 scalar values changes its score from 20 to 40. Invalid syntax and medium risk both exit 2, but only a successful scan emits JSON. Initial empty and repeated tail snapshots emit nothing. Emptying a previously nonempty file emits one low report. Keep these cases as legacy comparisons when introducing new scoring or exit contracts.
+
+## Local operation with ambient provider settings
+
+`just test-local` runs CLI and Inspector tests with synthetic provider variables in child processes. Loopback listeners check for connections from default scans, dry runs, profile validation, preview edits and cancellation. The Inspector test watches separate saved and ambient destinations.
+
+After building Pages, run `node scripts/test-offline-pages.cjs` with Playwright available to Node and its Chromium installed. To use an existing compatible Chromium binary, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to its path. This optional browser test fulfills asset requests from `dist/`, disables connectivity, scans two prompts and clears the editor. It fails on unexpected requests or WebSockets. The initial site and WASM downloads are separate from prompt processing. Run `node scripts/test-pages.mjs` for CLI parity.
