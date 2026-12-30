@@ -113,7 +113,9 @@ Run `cargo test --locked -p llm-guard-web` for the native initialization check. 
 
 ### Homebrew packages
 
-The [Homebrew workflow](../.github/workflows/homebrew.yml) installs and tests the CLI on macOS and Linux when packaging changes. The macOS job also installs Inspector and verifies the app signature and notarization ticket.
+The [macOS packaging workflow](../.github/workflows/homebrew.yml) checks two separate paths on Apple Silicon. One job builds and verifies the current checkout’s ad hoc archives. The other installs the released versions pinned in the formula and cask, tests the CLI, compares arm64 architectures and versions and checks Inspector’s Developer ID signature and stapled ticket. Neither job submits or publishes artifacts. See the [package evidence and release checks](RELEASE_CHECKLIST.md#packaging).
+
+For the current checkout run `just package-macos-local`. The failure tests modify disposable copies to exercise version, signature, checksum, SBOM and provenance mismatches. An unexpected provider file must also fail before extraction. The tests also check that ambient credentials cannot start a signing submission.
 
 On an Apple Silicon test Mac with Homebrew and no existing LLM-Guard installation or tap, run these commands from a committed checkout. Homebrew clones the local commit and fetches the published artifacts named in the package definitions.
 
@@ -121,15 +123,16 @@ On an Apple Silicon test Mac with Homebrew and no existing LLM-Guard installatio
 brew tap hendrikreh/llm-guard "$PWD"
 brew install hendrikreh/llm-guard/llm-guard-cli
 brew test hendrikreh/llm-guard/llm-guard-cli
-brew install --cask hendrikreh/llm-guard/llm-guard-inspector
+appdir=$(mktemp -d)
+brew install --cask --appdir="$appdir" hendrikreh/llm-guard/llm-guard-inspector
 brew style hendrikreh/llm-guard/llm-guard-cli hendrikreh/llm-guard/llm-guard-inspector
 brew audit --strict --online --formula hendrikreh/llm-guard/llm-guard-cli
 brew audit --strict --online --cask hendrikreh/llm-guard/llm-guard-inspector
-codesign --verify --deep --strict "/Applications/LLM-Guard Inspector.app"
-xcrun stapler validate "/Applications/LLM-Guard Inspector.app"
+codesign --verify --deep --strict "$appdir/LLM-Guard Inspector.app"
+xcrun stapler validate "$appdir/LLM-Guard Inspector.app"
 ```
 
-The formula test checks the CLI version, a medium-risk JSON scan with exit code 2 and the bundled example profile. For a test with an existing app in Applications, use a separate `--appdir` for the cask and adjust the verification paths to match.
+The formula test checks the CLI version, a medium-risk JSON scan with exit code 2 and the bundled example profile. The temporary app directory protects an existing copy in Applications. Homebrew still records the cask in the active prefix. Use a disposable prefix if you need to keep the main installation unchanged.
 
 ## Quick Reference
 

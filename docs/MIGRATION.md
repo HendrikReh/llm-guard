@@ -139,6 +139,10 @@ The provider crate drops its direct `async-trait` dependency. Other dependencies
 
 Every live adapter requests at most 200 output tokens. Gemini now explicitly sets this field. Responses are capped at 1 MiB. The verdict must be a complete JSON object, optionally inside one closed code fence, containing only `label`, `rationale` and `mitigation`. Labels are case sensitive. Each explanation field requires 1–4,096 UTF-8 bytes with non-whitespace content. Only line feeds and tabs are permitted control characters. JSON5, automatic repair of truncated JSON and synthesized unknown verdicts have been removed from the review pipeline. A failed review leaves the local assessment intact.
 
+## macOS packaging changes
+
+Use `just package-macos-local` for local arm64 archives. The packaging script now requires explicit options for Developer ID signing and Apple submission. Remove implicit signing from automation that previously passed only environment variables. The new checksum manifest covers two ZIPs, two CycloneDX inventories and one unsigned provenance record. Download all five files for a full check. The published v0.10.0 manifest covers only its two ZIPs. See the [release checklist](RELEASE_CHECKLIST.md#packaging) for approval boundaries and the local rehearsal.
+
 ## Rehearse library packaging
 
 Use `just packages-local` on a clean checkout with cached dependencies, Python 3.13 or newer, stable Rust and rustup toolchain 1.95.0. Cargo packages and verifies all three library archives offline. A separate consumer extracts the archives, verifies metadata, license and rule bytes, resolves the unpublished crates locally, checks the scanner dependency tree and runs each README example on both compilers. Keep the matching version alongside each provider path dependency on a version bump. The workspace version still describes a development build. Assign a release version before publication.

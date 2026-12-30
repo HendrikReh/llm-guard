@@ -4,16 +4,41 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+[[ "$(uname -sm)" == "Darwin arm64" ]] || { echo "Requires Apple Silicon macOS." >&2; exit 1; }
+mode=adhoc
+identity=-
+if (( $# > 1 )); then echo "Expected at most one signing option." >&2; exit 2; fi
+case "${1:-}" in
+    "")
+        if [[ -n "${NOTARY_PROFILE:-}" || -n "${MACOS_SIGNING_IDENTITY:-}" ]]; then
+            echo "Signing variables require explicit --developer-id or --notarize." >&2
+            exit 2
+        fi
+        ;;
+    --developer-id|--notarize)
+        changes=$(git status --porcelain)
+        [[ -z "$changes" ]] || { echo "Commit changes before signing." >&2; exit 1; }
+        identity=${MACOS_SIGNING_IDENTITY:?Set a Developer ID Application identity}
+        [[ "$identity" != "-" ]] || { echo "Cannot distribute an ad hoc build." >&2; exit 2; }
+        mode=developer-id
+        if [[ "$1" == "--notarize" ]]; then
+            : "${NOTARY_PROFILE:?Set the authorized notarytool profile}"
+            mode=notarized
+        fi
+        ;;
+    *) echo "Usage: $0 [--developer-id|--notarize]" >&2; exit 2 ;;
+esac
+revision=$(git rev-parse HEAD)
+version=$(python3 -B scripts/macos_evidence.py version)
 cargo build --locked --release --manifest-path inspector/Cargo.toml
 cargo build --locked --release -p llm-guard-cli
 
 release="$CARGO_TARGET_DIR/release"
-version=$("$release/llm-guard-inspector" --version)
-version=${version##* }
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+for executable in llm-guard-cli llm-guard-inspector; do
+    [[ "$(lipo -archs "$release/$executable")" == arm64 ]] || { echo "Expected arm64: $executable" >&2; exit 1; }
+done
+[[ "$("$release/llm-guard-inspector" --version)" == "llm-guard-inspector $version" ]]
 [[ "$("$release/llm-guard-cli" --version)" == "llm-guard $version" ]]
-arch=$(lipo -archs "$release/llm-guard-inspector")
-[[ "$(lipo -archs "$release/llm-guard-cli")" == "$arch" ]]
 stage=$(mktemp -d "$CARGO_TARGET_DIR/macos-XXXXXX")
 app="$stage/LLM-Guard Inspector.app"
 cli="$stage/llm-guard-cli"
@@ -43,35 +68,38 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$app/Contents/Info.plist"
 
-identity=${MACOS_SIGNING_IDENTITY:--}
 sign=(--force --sign "$identity" --options runtime)
-if [[ "$identity" != "-" ]]; then
-    sign+=(--timestamp)
-elif [[ -n "${NOTARY_PROFILE:-}" ]]; then
-    echo "Set MACOS_SIGNING_IDENTITY to a Developer ID Application identity for notarization." >&2
-    exit 1
-fi
+if [[ "$mode" != adhoc ]]; then sign+=(--timestamp); fi
 codesign "${sign[@]}" "$app"
 codesign "${sign[@]}" "$cli/llm-guard-cli"
-codesign --verify --deep --strict "$app"
-codesign --verify --strict "$cli/llm-guard-cli"
-
-suffix="v$version-macos-$arch.zip"
+suffix="v$version-macos-arm64.zip"
 desktop="$stage/dist/LLM-Guard-Inspector-$suffix"
 command_line="$stage/dist/llm-guard-cli-$suffix"
-ditto -c -k --keepParent "$app" "$desktop"
-ditto -c -k --keepParent "$cli" "$command_line"
-if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+ditto -c -k --sequesterRsrc --keepParent "$app" "$desktop"
+ditto -c -k --sequesterRsrc --keepParent "$cli" "$command_line"
+verify_archives() {
+    [[ "$(git rev-parse HEAD)" == "$revision" ]] || { echo "Source revision changed during packaging." >&2; exit 1; }
+    python3 -B scripts/macos_evidence.py record "$stage/dist" --mode "$1"
+    (cd "$stage/dist" && shasum -a 256 -c SHA256SUMS)
+    python3 -B scripts/verify_macos.py "$stage/dist" --mode "$1"
+}
+if [[ "$mode" == notarized ]]; then
+    # Verify both signed archives before either can leave the machine.
+    verify_archives developer-id
     notarize_archive() {
         local result="$stage/$(basename "$1").plist"
         xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait --output-format plist > "$result"
         [[ "$(plutil -extract status raw -o - "$result")" == "Accepted" ]]
     }
     notarize_archive "$desktop"
+    mv "$desktop" "$stage/submitted-inspector.zip"
     xcrun stapler staple "$app"
     xcrun stapler validate "$app"
-    ditto -c -k --keepParent "$app" "$desktop"
+    ditto -c -k --sequesterRsrc --keepParent "$app" "$desktop"
     notarize_archive "$command_line"
 fi
-(cd "$stage/dist" && shasum -a 256 ./*.zip > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+verify_archives "$mode"
+if [[ "$mode" == adhoc ]]; then
+    python3 -B scripts/test_macos.py "$stage/dist"
+fi
 echo "Release files in $stage/dist"

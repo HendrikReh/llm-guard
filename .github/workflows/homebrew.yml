@@ -1,16 +1,25 @@
-name: Homebrew
+name: macOS packages
 
 on:
   pull_request:
     paths:
       - "Formula/**"
       - "Casks/**"
+      - "scripts/*macos*"
+      - "inspector/macos/**"
+      - "**/Cargo.toml"
+      - "**/Cargo.lock"
       - ".github/workflows/homebrew.yml"
   push:
     branches: [main]
+    tags: ["v*"]
     paths:
       - "Formula/**"
       - "Casks/**"
+      - "scripts/*macos*"
+      - "inspector/macos/**"
+      - "**/Cargo.toml"
+      - "**/Cargo.lock"
       - ".github/workflows/homebrew.yml"
   workflow_dispatch:
 
@@ -18,12 +27,23 @@ permissions:
   contents: read
 
 jobs:
+  archives:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Build and verify local ad hoc archives only
+        run: bash scripts/package-macos.sh
+
   packages:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15
+    timeout-minutes: 45
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
@@ -32,20 +52,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Install and test the CLI from this checkout
+      - name: Test the tagged CLI source pinned by the formula
         run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
-          fi
           brew tap hendrikreh/llm-guard "$GITHUB_WORKSPACE"
           brew install hendrikreh/llm-guard/llm-guard-cli
           brew test hendrikreh/llm-guard/llm-guard-cli
-      - name: Install Inspector and verify its signature and ticket
-        if: runner.os == 'macOS'
+          test "$(lipo -archs "$(brew --prefix)/bin/llm-guard-cli")" = arm64
+      - name: Check the published Inspector cask against the installed CLI
         run: |
           mkdir -p "$RUNNER_TEMP/Applications"
           brew install --cask --appdir="$RUNNER_TEMP/Applications" hendrikreh/llm-guard/llm-guard-inspector
           app="$RUNNER_TEMP/Applications/LLM-Guard Inspector.app"
-          codesign --verify --deep --strict "$app"
+          executable="$app/Contents/MacOS/llm-guard-inspector"
+          test "$(lipo -archs "$executable")" = arm64
+          codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$app"
           xcrun stapler validate "$app"
-          "$app/Contents/MacOS/llm-guard-inspector" --version
+          version=$("$(brew --prefix)/bin/llm-guard-cli" --version)
+          test "$("$executable" --version)" = "llm-guard-inspector ${version##* }"
+          test "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "${version##* }"

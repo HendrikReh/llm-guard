@@ -79,6 +79,14 @@ scoring-local:
     CARGO_TARGET_DIR="{{root_target}}" cargo build --locked -p llm-guard-core --example compare_scoring
     python3 -B scripts/compare_scoring.py --check
 
+# Verify local arm64 archives and run failure checks without external signing.
+package-macos-local:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    unset MACOS_SIGNING_IDENTITY NOTARY_PROFILE
+    export CARGO_TARGET_DIR="{{root_target}}"
+    bash scripts/package-macos.sh
+
 # Open a temporary Inspector window on an Apple Silicon Mac with a desktop session.
 inspector-smoke-local:
     #!/usr/bin/env bash
