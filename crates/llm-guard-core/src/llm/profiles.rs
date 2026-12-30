@@ -28,9 +28,6 @@ pub struct ProviderProfile {
         skip_serializing_if = "Option::is_none"
     )]
     pub keychain_account: Option<String>,
-    /// Read legacy files without ever serializing a credential.
-    #[serde(skip_serializing)]
-    pub api_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -121,14 +118,10 @@ impl ProviderProfile {
             "The masked excerpt limit must be at least 1 character."
         );
         ensure!(
-            [
-                self.api_key.as_ref(),
-                self.api_key_env.as_ref(),
-                self.keychain_account.as_ref()
-            ]
-            .into_iter()
-            .flatten()
-            .count()
+            [self.api_key_env.as_ref(), self.keychain_account.as_ref()]
+                .into_iter()
+                .flatten()
+                .count()
                 <= 1,
             "choose one credential source, api_key_env or keychain_account"
         );
@@ -188,10 +181,10 @@ impl ProviderProfile {
     }
 
     fn has_credential(&self) -> bool {
-        self.api_key_env.is_some() || self.keychain_account.is_some() || self.api_key.is_some()
+        self.api_key_env.is_some() || self.keychain_account.is_some()
     }
 
-    fn resolve(&self, values: HashMap<String, String>) -> Result<LlmSettings> {
+    pub(super) fn resolve(&self, values: HashMap<String, String>) -> Result<LlmSettings> {
         self.resolve_with(values, &SystemStore)
     }
 
@@ -251,7 +244,7 @@ impl ProviderProfile {
                 let base = actual.context("a Keychain reference requires a provider endpoint")?;
                 store.keychain(base, account)?
             } else {
-                self.api_key.clone().unwrap_or_default()
+                bail!("missing credential reference")
             };
             let secret = secret.trim();
             ensure!(
@@ -327,7 +320,7 @@ impl ProviderProfiles {
             List(Vec<ProviderProfile>),
         }
         let profiles = match serde_yaml::from_str::<File>(&contents).map_err(|_| {
-            anyhow::anyhow!("invalid provider YAML, check the field names and types")
+            anyhow::anyhow!("invalid provider YAML, check field names and types or run config migrate for legacy plaintext keys")
         })? {
             File::Named(profiles) => profiles,
             File::List(providers) => Self {
@@ -385,10 +378,6 @@ impl ProviderProfiles {
     /// Replace the file atomically with a private temporary file on the same filesystem.
     pub fn save(&self, path: &Path, original: &Self) -> Result<()> {
         self.validate()?;
-        ensure!(
-            self.providers.iter().all(|p| p.api_key.is_none()),
-            "replace legacy plaintext keys with credential references before saving"
-        );
         if path.is_symlink() {
             bail!("choose the actual config file instead of a symlink");
         }
@@ -433,8 +422,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("profiles.yaml");
         fs::write(&path,"- name: azure\n  deployment: security-deployment\n  endpoint: https://example.com\n  timeout_secs: 60\n  max_retries: 2\n  api_key: test-key\n  project: project\n  workspace: workspace\n  api_version: 2024-02-01\n").unwrap();
+        assert!(ProviderProfiles::load(&path).is_err());
+        let clean = fs::read_to_string(&path)
+            .unwrap()
+            .replace("  api_key: test-key\n", "");
+        fs::write(&path, clean).unwrap();
         let original = ProviderProfiles::load(&path).unwrap();
-        let settings = original.get("Azure").unwrap().settings().unwrap();
+        let settings = original
+            .get("Azure")
+            .unwrap()
+            .resolve(HashMap::from([(
+                "LLM_GUARD_API_KEY".into(),
+                "test-key".into(),
+            )]))
+            .unwrap();
         assert!(settings.include_scan_details);
         assert_eq!(settings.max_excerpt_chars, 800);
         assert_eq!(settings.max_findings, 8);
@@ -444,13 +445,7 @@ mod tests {
         assert_eq!(settings.project.as_deref(), Some("project"));
         assert_eq!(settings.workspace.as_deref(), Some("workspace"));
         assert_eq!(settings.api_version.as_deref(), Some("2024-02-01"));
-        assert!(original.save(&path, &original).is_err());
-        assert!(!serde_yaml::to_string(&original)
-            .unwrap()
-            .contains("test-key"));
-        assert!(fs::read_to_string(&path).unwrap().contains("test-key"));
         let mut updated = original.clone();
-        updated.providers[0].api_key = None;
         updated.providers[0].keychain_account = Some("work".into());
         let p = ProviderProfile {
             name: "desk".into(),
@@ -620,11 +615,5 @@ mod tests {
             profile.api_key_env = Some("LLM_GUARD_NONEXISTENT_TEST_SETTING_746".into());
             assert!(profile.resolve(vars.clone()).is_err());
         }
-        let profile = ProviderProfile {
-            name: "openrouter".into(),
-            api_key: Some("dedicated".into()),
-            ..Default::default()
-        };
-        assert_eq!(profile.resolve(vars).unwrap().api_key, "dedicated");
     }
 }

@@ -83,7 +83,6 @@ struct Form {
     max_findings: Entity<InputState>,
     include_scan_details: Option<bool>,
     allow_private_http: Option<bool>,
-    legacy_key: bool,
 }
 
 impl Form {
@@ -141,7 +140,6 @@ impl Form {
             max_findings: limit_input(profile.max_findings, MAX_PROVIDER_FINDINGS),
             include_scan_details: profile.include_scan_details,
             allow_private_http: profile.allow_private_http,
-            legacy_key: profile.api_key.is_some(),
         }
     }
 
@@ -170,7 +168,6 @@ impl Form {
             endpoint: value(3),
             api_key_env: value(4),
             keychain_account: value(5),
-            api_key: None,
             timeout_secs: value(6)
                 .map(|v| v.parse())
                 .transpose()
@@ -190,10 +187,6 @@ impl Form {
             include_scan_details: self.include_scan_details,
             allow_private_http: self.allow_private_http,
         };
-        anyhow::ensure!(
-            !self.legacy_key || profile.api_key_env.is_some() || profile.keychain_account.is_some(),
-            "Replace the legacy plaintext key with a credential reference before saving."
-        );
         profile.validate()?;
         Ok(profile)
     }
@@ -927,8 +920,8 @@ mod tests {
                 .fields
                 .iter()
                 .all(|field| !field.read(cx).value().contains("synthetic-sentinel")));
+            assert!(view.read(cx).providers.active().is_none());
             window.click("save-profile", cx);
-            assert!(view.read(cx).providers.status.contains("legacy plaintext"));
             assert!(std::fs::read_to_string(&config).unwrap() == original);
         })
         .unwrap();
@@ -965,7 +958,6 @@ mod tests {
             assert_eq!(active.name, "router-work");
             assert_eq!(active.provider_name(), "openrouter");
             assert_eq!(active.api_key_env.as_deref(), Some("WORK_ROUTER_KEY"));
-            assert!(active.api_key.is_none());
             assert_eq!(active.model.as_deref(), Some("example/model"));
             assert_eq!(active.timeout_secs, Some(45));
             assert_eq!(active.max_retries, Some(1));
@@ -983,7 +975,7 @@ mod tests {
             window.click("reload", cx);
             let active = view.read(cx).providers.active().unwrap();
             assert_eq!(active.keychain_account.as_deref(), Some("work"));
-            assert!(active.api_key_env.is_none() && active.api_key.is_none());
+            assert!(active.api_key_env.is_none());
             assert!(std::fs::read_to_string(&config)
                 .unwrap()
                 .contains("keychain_account: work"));

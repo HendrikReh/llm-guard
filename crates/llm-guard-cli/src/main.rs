@@ -7,6 +7,7 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use config::Config;
+mod migration;
 use llm_guard_core::llm::ProviderProfiles;
 use llm_guard_core::{
     build_client, render_report, DefaultScanner, FileRuleRepository, LlmClient, OutputFormat,
@@ -54,6 +55,11 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
+    /// Migrate credentials in one explicitly selected local file.
+    Config {
+        #[command(subcommand)]
+        command: migration::Command,
+    },
     /// List all loaded rules.
     ListRules {
         /// Emit rules as JSON instead of human-readable text.
@@ -412,6 +418,15 @@ async fn run() -> Result<i32> {
         None => FileRuleRepository::bundled(),
     };
     match cli.command.unwrap_or(Commands::ListRules { json: false }) {
+        Commands::Config { command } => {
+            migration::run(
+                command,
+                cli.config_file.as_deref(),
+                cli.providers_config.as_deref(),
+                &llm_guard_credentials::SystemStore,
+            )?;
+            Ok(0)
+        }
         Commands::ListRules { json } => {
             list_rules(rules, json).await?;
             Ok(0)
@@ -428,9 +443,15 @@ async fn run() -> Result<i32> {
             project,
             workspace,
         } => {
-            apply_config_overrides(cli.config_file.as_ref())?;
+            let general = apply_config_overrides(cli.config_file.as_ref())?;
             let max_input_bytes = resolve_max_input_bytes(cli.max_input_bytes)?;
-            let provider_profiles = if with_llm {
+            let provider_profiles = if let Some(profiles) = general {
+                anyhow::ensure!(
+                    cli.providers_config.is_none(),
+                    "choose a single credential configuration"
+                );
+                profiles
+            } else if with_llm {
                 load_profiles(cli.providers_config.as_deref())?
             } else {
                 ProviderProfiles::default()
@@ -478,20 +499,42 @@ fn selected_provider<'a>(
     flag.or(env).or(profiles.default_provider.as_deref())
 }
 
-fn apply_config_overrides(config_path: Option<&PathBuf>) -> Result<()> {
+fn apply_config_overrides(config_path: Option<&PathBuf>) -> Result<Option<ProviderProfiles>> {
     let Some(path) = config_path else {
-        return Ok(());
+        return Ok(None);
     };
     let settings = Config::builder()
         .add_source(config::File::from(path.as_path()))
         .build()
         .map_err(|_| anyhow!("failed to load configuration file {}", path.display()))?;
 
+    anyhow::ensure!(
+        settings.get::<config::Value>("llm.api_key").is_err(),
+        "plaintext keys require config migrate"
+    );
+    let profiles = if settings
+        .get::<config::Value>("llm.keychain_account")
+        .is_ok()
+        || settings.get::<config::Value>("llm.api_key_env").is_ok()
+    {
+        let profile = migration::general_profile(
+            settings
+                .get("llm")
+                .map_err(|_| anyhow!("invalid llm configuration"))?,
+        )?;
+        Some(ProviderProfiles {
+            default_provider: Some(profile.name.clone()),
+            providers: vec![profile],
+        })
+    } else {
+        None
+    };
+
     maybe_set_env(
         "LLM_GUARD_PROVIDER",
         settings.get_string("llm.provider").ok(),
     );
-    maybe_set_env("LLM_GUARD_API_KEY", settings.get_string("llm.api_key").ok());
+
     maybe_set_env(
         "LLM_GUARD_ENDPOINT",
         settings.get_string("llm.endpoint").ok(),
@@ -524,7 +567,7 @@ fn apply_config_overrides(config_path: Option<&PathBuf>) -> Result<()> {
         }
     }
 
-    Ok(())
+    Ok(profiles)
 }
 
 fn maybe_set_env(var: &str, value: Option<String>) {

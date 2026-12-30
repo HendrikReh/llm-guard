@@ -55,7 +55,7 @@ fn health_check_with_openai_profile_dry_run() {
 
     write(
         file.path(),
-        "providers:\n  - name: \"openai\"\n    api_key: \"test-key\"\n",
+        "providers:\n  - name: \"openai\"\n    api_key_env: LLM_GUARD_API_KEY\n",
     )
     .unwrap();
 

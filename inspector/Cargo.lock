@@ -4217,6 +4217,7 @@ dependencies = [
 name = "llm-guard-credentials"
 version = "0.10.0"
 dependencies = [
+ "core-foundation 0.10.1",
  "security-framework",
  "thiserror 1.0.69",
 ]

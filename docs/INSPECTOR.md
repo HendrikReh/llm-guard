@@ -153,7 +153,7 @@ Current source builds read existing macOS Keychain generic passwords. The servic
 
 - Saving or reloading a reference does not access the item. **Validate** and opening a provider preview can trigger macOS authorization. Cancelled or denied access and missing items stop the review. No fallback key is tried.
 - Use `api_key_env` for a variable available to the app. A Finder launch may have a different environment from a terminal. See [CLI setup](USAGE.md#configuration).
-- The released v0.10.0 form and screenshot show a plaintext key field. Source builds retain read compatibility and refuse to rewrite a collection containing literal `api_key` values. Replace those values with references before saving. Saving normalizes YAML, drops comments and atomically replaces the file. Reload after external edits.
+- The released v0.10.0 form and screenshot show a plaintext key field. Source builds reject literal `api_key` values. Use the [local migration command](MIGRATION.md#import-a-legacy-credential) before opening legacy files. Saving normalizes YAML, drops comments and atomically replaces the file. Reload after external edits.
 
 - Use only a trusted configuration file and check the destination. A gateway on localhost may call another provider or run agent tools. Keep agent tools disabled when handling untrusted text. The Inspector cannot enforce server policy.
 - Scans run locally and revision history stays in memory. Clear the excerpt and leave **Include scan details** on to share just the scan metadata. If you also turn it off, Inspector disables confirmation until you provide text or include the details again.

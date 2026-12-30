@@ -6,10 +6,18 @@ fn profile(provider: &str, endpoint: &str) -> ProviderProfile {
     ProviderProfile {
         name: provider.into(),
         endpoint: Some(endpoint.into()),
-        api_key: Some("synthetic-key".into()),
         model: Some("mock".into()),
         ..Default::default()
     }
+}
+
+fn test_settings(profile: ProviderProfile) -> LlmSettings {
+    profile
+        .resolve(std::collections::HashMap::from([(
+            "LLM_GUARD_API_KEY".into(),
+            "synthetic-key".into(),
+        )]))
+        .unwrap()
 }
 
 fn report() -> ScanReport {
@@ -43,7 +51,7 @@ fn destination_and_policy_limits() {
         "http://[::1]",
         "http://localhost",
     ] {
-        profile("gemini", url).settings().unwrap();
+        test_settings(profile("gemini", url));
     }
     let mut invalid = profile("gemini", "https://example.org");
     invalid.timeout_secs = Some(u64::MAX);
@@ -51,7 +59,7 @@ fn destination_and_policy_limits() {
     invalid.timeout_secs = None;
     invalid.max_retries = Some(3);
     assert!(invalid.settings().is_err());
-    let mut config = profile("openai", "https://example.org").settings().unwrap();
+    let mut config = test_settings(profile("openai", "https://example.org"));
     config.endpoint = Some("http://example.org".into());
     assert!(build_client(&config).is_err());
     assert!(PreparedReview::prepare(&config, "", &report()).is_err());
@@ -75,7 +83,7 @@ async fn redirects_and_rejected_credentials_are_never_replayed() {
                 when.method(POST);
                 then.status(status).header("Location", "/forwarded");
             });
-            let settings = profile(provider, &server.base_url()).settings().unwrap();
+            let settings = test_settings(profile(provider, &server.base_url()));
             let client = build_client(&settings).unwrap();
             assert!(client.enrich("ordinary", &report()).await.is_err());
             failed.assert_calls(1);
@@ -108,7 +116,7 @@ async fn bounded_chunked_response_without_content_length() {
         }
         let _ = stream.write_all(b"0\r\n\r\n");
     });
-    let config = profile("gemini", &url).settings().unwrap();
+    let config = test_settings(profile("gemini", &url));
     let error = build_client(&config)
         .unwrap()
         .enrich("ordinary", &report())
@@ -125,7 +133,7 @@ async fn timeout_and_agent_retry_budget() {
     // having to schedule a delayed reply before the one-second deadline.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let mut config = profile("hermes", &endpoint).settings().unwrap();
+    let mut config = test_settings(profile("hermes", &endpoint));
     config.timeout_secs = Some(1);
     let error = build_client(&config)
         .unwrap()
@@ -140,7 +148,7 @@ async fn timeout_and_agent_retry_budget() {
         std::io::ErrorKind::WouldBlock
     );
     let server = MockServer::start();
-    let mut config = profile("hermes", &server.base_url()).settings().unwrap();
+    let mut config = test_settings(profile("hermes", &server.base_url()));
     let failure = server.mock(|when, then| {
         when.method(POST);
         then.status(503);
@@ -189,7 +197,7 @@ async fn declared_large_response_is_rejected_before_decode() {
         when.method(POST);
         then.status(200).body(vec![b' '; 1024 * 1024 + 1]);
     });
-    let config = profile("openai", &server.base_url()).settings().unwrap();
+    let config = test_settings(profile("openai", &server.base_url()));
     let error = build_client(&config)
         .unwrap()
         .enrich("ordinary", &report())
@@ -211,7 +219,7 @@ async fn exact_limit_is_accepted() {
         when.method(POST);
         then.status(200).body(body);
     });
-    let config = profile("gemini", &server.base_url()).settings().unwrap();
+    let config = test_settings(profile("gemini", &server.base_url()));
     let verdict = build_client(&config)
         .unwrap()
         .enrich("ordinary", &report())

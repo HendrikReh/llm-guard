@@ -4,9 +4,23 @@ Provider selection is implemented in the development branch. Pass `--providers-c
 
 Source builds limit all adapters to two retries, including Rig-backed requests. Explicitly set zero to disable retries. Public HTTP and HTTP hostnames other than `localhost` now fail. See [transport configuration](USAGE.md#configuration). Rust struct literals need `allow_private_http: None` on profiles and `private_http_endpoint: None` on settings unless you authorize a specific private address.
 
-The source CLI and Inspector now read `keychain_account` and `api_key_env` references. Use [the Keychain setup guide](INSPECTOR.md#credentials-and-private-data). Rust profile literals need `keychain_account: None` unless using Keychain. Legacy plaintext keys remain readable but are omitted from serialization. The profile save operation refuses to write any remaining plaintext credentials. No automatic transfer or rewrite occurs. The migration commands below are still planned.
+The source CLI and Inspector now read `keychain_account` and `api_key_env` references. Use [the Keychain setup guide](INSPECTOR.md#credentials-and-private-data). Rust profile literals need `keychain_account: None` unless using Keychain. Remove the old Rust profile field `api_key`. Both source applications now reject literal keys outside explicit migration. Startup never transfers credentials.
 
-The table describes the migration design. Current flags remain documented in the [CLI guide](USAGE.md). New configuration commands, schemas and exit behavior below require implementation and verification before use.
+## Import a legacy credential
+
+Close editors, inspect provider names and destinations yourself, and work in a private directory. Use one explicit file per invocation. Substitute `--config ./settings.toml` for general TOML, JSON or YAML with `llm.provider` and `llm.api_key`. The migration accepts named and bare-list provider YAML.
+
+```sh
+llm-guard --providers-config ./providers.yaml config migrate --dry-run
+llm-guard --providers-config ./providers.yaml config migrate --apply --consent
+llm-guard --providers-config ./providers.yaml config migrate --rollback --consent
+```
+
+Preview is the default. It counts keys without opening Keychain or contacting a provider. Apply creates and verifies fresh endpoint-bound accounts, rewrites the file privately and atomically, and normalizes formatting, dropping comments. Keep the adjacent `.llm-guard-import` receipt. It stores a transaction ID and a digest of the sanitized replacement. Concurrent changes stop the operation. Do not edit the file between import and rollback.
+
+Rollback after replacement switches imported accounts to environment references such as `LLM_GUARD_IMPORTED_KEY_1`, numbered by position. Supply these variables independently before using a provider again. Imported entries remain available in Keychain. After an interrupted import with an unchanged original, rollback removes only staged items matching the transaction label. If either file has changed, review it manually before proceeding. No command restores plaintext or erases existing backups.
+
+The table describes the remaining migration design. Current flags are in the [CLI guide](USAGE.md).
 
 ## Transition contracts
 
@@ -24,7 +38,7 @@ The table describes the migration design. Current flags remain documented in the
 Resolve each setting from explicit flags, environment, an explicitly trusted file, user-level configuration and safe defaults, in that order. Validate the final combination and credential binding. Reject unknown keys, ambiguous profiles and inappropriate endpoint overrides. Expose sanitized effective values with their source. Keep all resolution in memory without process-wide environment mutation.
 
 1. Inventory explicit settings, pinned rules and downstream JSON consumers. Save sanitized effective settings and synthetic replay fixtures. Do not duplicate literal credentials.
-2. Planned commands are `config validate`, `config show`, `config migrate --dry-run` and `config migrate`. Dry run reports only keys, origins and proposed operations. Startup never rewrites files. Require separate affirmative consent before transferring any existing credential.
+2. Validation and effective-settings commands remain planned. Dry run reports only keys, origins and proposed operations. Startup never rewrites files. Require separate affirmative consent before transferring any existing credential.
 3. Stage validated replacements privately on the same filesystem. Resolve and verify the selected store entry first. Detect concurrent changes and reject symlink replacement. Abort cleanly on permission failure, cancellation or identity mismatch. Commit atomically and retain a secret-free rollback record.
 4. On failure before replacement leave the source intact and clean up newly staged entries only when owned by this transaction. After replacement, roll back via compatible environment references and sanitized previous settings. Never reconstruct plaintext files or remove pre-existing Keychain entries.
 5. Rehearse with synthetic credentials, offline mocks and both application entry points. Compare effective destinations, disclosure limits, pack identities and score changes before switching defaults.

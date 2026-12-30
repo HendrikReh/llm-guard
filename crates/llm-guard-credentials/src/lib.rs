@@ -1,4 +1,4 @@
-//! Read-only credential sources for native provider clients.
+//! Credential sources for native provider clients.
 //! The store never receives prompts, and platform errors omit secret material.
 use thiserror::Error;
 
@@ -56,6 +56,48 @@ fn keychain_error(status: i32) -> CredentialError {
         -25293 | -25308 | -25243 => CredentialError::Denied, // AuthFailed, InteractionNotAllowed, NoAccessForItem
         -25300 => CredentialError::Missing,                  // errSecItemNotFound
         _ => CredentialError::Unavailable,
+    }
+}
+
+/// Write access is confined to the explicit, local migration command.
+pub trait ImportStore: CredentialStore {
+    fn create(&self, endpoint: &str, account: &str, secret: &str) -> Result<(), CredentialError>;
+    fn discard(&self, endpoint: &str, account: &str) -> Result<(), CredentialError>;
+}
+
+#[cfg(target_os = "macos")]
+impl ImportStore for SystemStore {
+    fn create(&self, endpoint: &str, account: &str, secret: &str) -> Result<(), CredentialError> {
+        use core_foundation::data::CFData;
+        use security_framework::item::{ItemAddOptions, ItemAddValue, ItemClass};
+        let service = format!("llm-guard:{}", endpoint.trim_end_matches('/'));
+        // SecItemAdd fails on duplicates. A password setter could overwrite another item.
+        ItemAddOptions::new(ItemAddValue::Data {
+            class: ItemClass::generic_password(),
+            data: CFData::from_buffer(secret.as_bytes()),
+        })
+        .set_service(service)
+        .set_account_name(account)
+        .set_label(format!("LLM Guard import {account}"))
+        .add()
+        .map_err(|e| keychain_error(e.code()))
+    }
+
+    fn discard(&self, endpoint: &str, account: &str) -> Result<(), CredentialError> {
+        use security_framework::item::{ItemClass, ItemSearchOptions};
+        let service = format!("llm-guard:{}", endpoint.trim_end_matches('/'));
+        // Match the transaction-specific label as well as the service and account.
+        match ItemSearchOptions::new()
+            .class(ItemClass::generic_password())
+            .service(&service)
+            .account(account)
+            .label(&format!("LLM Guard import {account}"))
+            .delete()
+        {
+            Ok(()) => Ok(()),
+            Err(e) if keychain_error(e.code()) == CredentialError::Missing => Ok(()),
+            Err(e) => Err(keychain_error(e.code())),
+        }
     }
 }
 
