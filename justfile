@@ -55,3 +55,12 @@ verify-local: fmt-check-local check-local clippy-local test-local
 # Run Cargo benchmark targets in the workspace.
 bench-local:
     CARGO_TARGET_DIR="{{root_target}}" cargo bench --locked --workspace --all-features --benches
+
+# Build with the tested floor. Keep artifacts separate from stable.
+msrv-local:
+    RUSTC="$(rustup which --toolchain 1.95.0 rustc)" CARGO_TARGET_DIR="{{root_target}}/msrv" rustup run 1.95.0 cargo check --locked --workspace --all-targets --all-features
+    RUSTC="$(rustup which --toolchain 1.98.0 rustc)" CARGO_TARGET_DIR="{{inspector_target}}/msrv" rustup run 1.98.0 cargo check --locked --manifest-path inspector/Cargo.toml --all-targets
+
+# Refresh RustSec once and check both graphs against the same snapshot.
+policy-local:
+    bash scripts/check-dependencies.sh

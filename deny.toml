@@ -1,7 +1,15 @@
 [licenses]
+# Version and time bounded. See docs/DEPENDENCIES.md.
+exceptions = [
+    { crate = "cbindgen@=0.28.0", allow = ["MPL-2.0"] },
+    { crate = "option-ext@=0.2.0", allow = ["MPL-2.0"] },
+    { crate = "webpki-roots@=1.0.12", allow = ["CDLA-Permissive-2.0"] },
+]
 allow = [
     "Apache-2.0",
     "MIT",
+    "0BSD",
+    "Unicode-3.0",
     "Unlicense",
     "BSD-3-Clause",
     "BSD-2-Clause",

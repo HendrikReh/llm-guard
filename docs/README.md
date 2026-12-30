@@ -12,6 +12,8 @@
 
 ## Development
 
+- [Dependency policy and compiler floors](DEPENDENCIES.md) covers both locked builds and exceptions.
+
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — high-level system overview and data flow.
 - [RULE_AUTHORING.md](./RULE_AUTHORING.md) — guidance for extending keyword/regex packs.
 - [TESTING_GUIDE.md](./TESTING_GUIDE.md) — recommended test commands and coverage tips.
