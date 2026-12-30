@@ -95,3 +95,18 @@ Combine multiple lower-weight rules if a single indicator is too noisy. The scan
 - [ARCHITECTURE.md](./ARCHITECTURE.md)
 - [docs/USAGE.md](./USAGE.md)
 - [ADR 0004 — Aho-Corasick & Regex Detection](./ADR/0004-aho-corasick-regex-detection.md)
+
+## Versioned JSON packs
+
+Source builds can import the [v1 example](../rules/bundled.v1.json) with `RulePack::from_json(bytes)?` and `CompiledScanner::builder().build_pack(&pack)?`. This is opt-in. The shipped defaults and `--rules-dir` still use the legacy sources. To regenerate the example from both files in repository order, run from the workspace root.
+
+```sh
+cargo run --locked -q -p llm-guard-core --example convert_pack -- rules llm-guard.bundled 0.10.0 > /tmp/converted.json
+cmp /tmp/converted.json rules/bundled.v1.json
+```
+
+The [JSON Schema](../schemas/rule-pack-v1.schema.json) describes the interchange shape. `schema_version` is the integer 1. `pack_id` identifies the collection and `pack_version` is a caller-assigned string independent of the engine version. Descriptions are required. Rule IDs are case-sensitive and unique across enabled and disabled entries. Explicit families determine dampening. The converter uses the uppercased prefix before the first underscore. Tags are optional, unique descriptive strings. The optional positive window counts context bytes on each side.
+
+Enabled keywords share one case mode, either `sensitive` or `ascii_insensitive`, retaining the shared automaton’s non-overlap behavior. Regex rules use `pattern` and Rust regex inline flags such as `(?i)`. The converter preserves legacy sensitivity and inline flags. Disabled rules contribute no matches. At least one rule must be enabled.
+
+The Rust parser additionally checks byte lengths, uniqueness and cross-rule constraints. Limits are 5 MiB of JSON, 1,000 rules, 4 KiB per pattern and 128 UTF-8 bytes per identifier or tag. Unknown fields and versions fail. Building compiles enabled matchers and can fail independently of parsing. Use trusted local sources while aggregate compilation budgets and multi-pack composition remain separate work.

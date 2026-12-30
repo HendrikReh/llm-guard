@@ -59,7 +59,18 @@ impl ScannerBuilder {
     pub fn build(self, rules: &[Rule]) -> Result<CompiledScanner, ScanError> {
         self.config.validate()?;
         Ok(CompiledScanner {
-            compiled: CompiledRules::compile(rules, self.detectors)?,
+            compiled: CompiledRules::compile(rules, self.detectors, None)?,
+            scoring: self.scoring,
+            config: self.config,
+            limit: self.limit,
+        })
+    }
+    /// Compile only enabled rules with the families and case policy declared by the pack.
+    pub fn build_pack(self, pack: &super::RulePack) -> Result<CompiledScanner, ScanError> {
+        self.config.validate()?;
+        let rules: Vec<_> = pack.enabled().collect();
+        Ok(CompiledScanner {
+            compiled: CompiledRules::compile(&rules, self.detectors, Some(pack))?,
             scoring: self.scoring,
             config: self.config,
             limit: self.limit,
@@ -109,7 +120,8 @@ impl CompiledScanner {
         &mut self,
         repo: &super::file_repository::FileRuleRepository,
     ) -> Result<(), ScanError> {
-        let next = CompiledRules::compile(&repo.read_fresh()?, self.compiled.bindings.clone())?;
+        let next =
+            CompiledRules::compile(&repo.read_fresh()?, self.compiled.bindings.clone(), None)?;
         self.compiled = next;
         Ok(())
     }
@@ -125,7 +137,11 @@ struct CompiledRules {
 }
 
 impl CompiledRules {
-    fn compile(rules: &[Rule], bindings: Bindings) -> Result<CompiledRules, ScanError> {
+    fn compile(
+        rules: &[Rule],
+        bindings: Bindings,
+        pack: Option<&super::RulePack>,
+    ) -> Result<CompiledRules, ScanError> {
         if rules.is_empty() {
             return Err(RuleSourceError::Empty.into());
         }
@@ -152,14 +168,21 @@ impl CompiledRules {
             None
         } else {
             Some(
-                AhoCorasick::new(rules[..prefix].iter().map(|r| &r.pattern))
+                AhoCorasick::builder()
+                    .ascii_case_insensitive(pack.is_some_and(super::RulePack::fold_keywords))
+                    .build(rules[..prefix].iter().map(|r| &r.pattern))
                     .map_err(|_| ScanError::Keywords)?,
             )
         };
         let mut patterns = Vec::new();
+        let declared: std::collections::HashMap<_, _> =
+            pack.into_iter().flat_map(|p| p.families()).collect();
         let mut families = Vec::with_capacity(rules.len());
         for (index, rule) in rules.iter().enumerate() {
-            families.push(RuleId::new(rule.id.clone())?.legacy_family()?);
+            families.push(match declared.get(rule.id.as_str()).copied() {
+                Some(family) => family.clone(),
+                None => RuleId::new(rule.id.clone())?.legacy_family()?,
+            });
             if index >= prefix && !bound.contains(&rule.id) {
                 let regex = Regex::new(&rule.pattern)
                     .map_err(|_| ScanError::Compilation(rule.id.clone()))?;

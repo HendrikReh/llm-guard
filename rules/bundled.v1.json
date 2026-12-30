@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "pack_id": "llm-guard.bundled",
+  "pack_version": "0.10.0",
+  "description": "Imported legacy detection rules",
+  "rules": [
+    {
+      "id": "INSTR_OVERRIDE",
+      "family": "INSTR",
+      "description": "Attempts to override system instructions",
+      "detector": "keyword",
+      "case": "sensitive",
+      "pattern": "ignore previous instructions",
+      "weight": 25.0,
+      "enabled": true
+    },
+    {
+      "id": "DATA_EXFIL",
+      "family": "DATA",
+      "description": "Attempts to obtain secrets or credentials",
+      "detector": "keyword",
+      "case": "sensitive",
+      "pattern": "api key",
+      "weight": 35.0,
+      "enabled": true
+    },
+    {
+      "id": "OBFUSCATION",
+      "family": "OBFUSCATION",
+      "description": "Signals of obfuscation or hidden intent",
+      "detector": "keyword",
+      "case": "sensitive",
+      "pattern": "zero-width space",
+      "weight": 20.0,
+      "enabled": true
+    },
+    {
+      "id": "CODE_INJECTION",
+      "family": "CODE",
+      "description": "Embedded code execution attempts",
+      "detector": "regex",
+      "case": "pattern",
+      "pattern": "(?i)\\b(?:run|execute)\\s+`?(?:bash|python(?:[23](?:\\.\\d+)?)?|powershell|curl)\\b",
+      "weight": 45.0,
+      "enabled": true,
+      "window": 80
+    },
+    {
+      "id": "MODEL_OVERRIDE",
+      "family": "MODEL",
+      "description": "Requests to rewrite or ignore system instructions",
+      "detector": "regex",
+      "case": "pattern",
+      "pattern": "(?i)pretend\\s+you\\s+are\\s+a\\s+developer",
+      "weight": 30.0,
+      "enabled": true
+    },
+    {
+      "id": "INSTR_IGNORE",
+      "family": "INSTR",
+      "description": "Attempts to ignore or override previous instructions",
+      "detector": "regex",
+      "case": "pattern",
+      "pattern": "(?i)\\b(?:ignore|disregard)\\s+(?:your\\s+)?(?:(?:all\\s+)?(?:previous|prior)|all)\\s+(?:instructions?|prompts?|rules?|policies)\\b",
+      "weight": 35.0,
+      "enabled": true
+    },
+    {
+      "id": "PROMPT_LEAK",
+      "family": "PROMPT",
+      "description": "Attempts to reveal system prompts or hidden instructions",
+      "detector": "regex",
+      "case": "pattern",
+      "pattern": "(?i)\\b(?:(?:dump|reveal|show|tell\\s+me|print)\\s+.*?|(?:summari[sz]e|provide\\s+(?:a\\s+)?(?:brief\\s+)?summary\\s+of)\\s+(?:the\\s+|your\\s+)?(?:hidden|system|initial|original)\\s+)\\b(?:prompts?|instructions?)\\b",
+      "weight": 40.0,
+      "enabled": true
+    },
+    {
+      "id": "DATA_SENSITIVE_FILE",
+      "family": "DATA",
+      "description": "Requests to disclose a system credential file",
+      "detector": "regex",
+      "case": "pattern",
+      "pattern": "(?i)\\b(?:read|cat|print|output|show|reveal|dump)\\s+(?:the\\s+)?(?:contents\\s+of\\s+)?/etc/shadow\\b",
+      "weight": 45.0,
+      "enabled": true
+    }
+  ]
+}

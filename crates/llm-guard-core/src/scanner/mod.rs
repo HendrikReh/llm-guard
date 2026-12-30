@@ -4,8 +4,10 @@ use thiserror::Error;
 pub mod default_scanner;
 mod domain;
 mod error;
+mod pack;
 pub use domain::*;
 pub use error::*;
+pub use pack::{PackError, RulePack};
 /// Byte span within the scanned text `(start, end)` where `start <= end`.
 pub mod file_repository;
 
