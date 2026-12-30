@@ -4,6 +4,9 @@ Use this checklist when preparing a tagged release of LLM-Guard. Obtain explicit
 
 ## Pre-Release Verification
 
+- [ ] **Blocked pending private intake.** Verify the [security reporting route](../SECURITY.md) with a second reviewer and synthetic receipt. Review supported versions and resolve critical and high risks.
+- [ ] Attach the candidate commit, both lockfiles, compiler floor and stable results, dependency review, both coverage summaries, schema and migration checks, [pilot comparison](EVALUATION.md) and [reference Mac measurements](PERFORMANCE.md). Record reviewer names, residual risks and dated exceptions. A successful hosted workflow alone cannot authorize release.
+
 - [ ] Update `RELEASE_NOTES.md` and verify migration guidance. For v1.0 attach the [release evidence](../PRD.md#release-criteria) to the qualification issue.
 - [ ] Confirm `cargo fmt`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` pass locally.
 - [ ] Ensure integration tests (`tests/scan_llm.rs`, `tests/health.rs`) reflect the current CLI usage.

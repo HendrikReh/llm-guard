@@ -19,7 +19,7 @@ This document describes the testing strategy, test execution, and quality assura
   - [Network Tests](#network-tests)
   - [TLS Builder Tests](#tls-builder-tests)
 - [Running Tests in CI/CD](#running-tests-in-cicd)
-  - [GitHub Actions Example](#github-actions-example)
+  - [GitHub Actions gates](#github-actions-gates)
   - [Pre-commit Hook](#pre-commit-hook)
 - [Test Fixtures](#test-fixtures)
   - [Sample Prompts](#sample-prompts)
@@ -56,7 +56,7 @@ This document describes the testing strategy, test execution, and quality assura
 
 Run `just` or `just --list` for help without a build. Run `just verify-local` to check formatting, compile, lint and run tests in the root workspace and Inspector. Run `just scoring-local` for the [paired scoring comparison](EVALUATION.md#candidate-scoring-comparison). The verification recipe also runs `just contracts-local` with uv and jsonschema 4.26.0. After caching the dependency, set `UV_OFFLINE=1` for offline resolution. The [contract checker](../scripts/check_report_contract.py) uses a loopback mock and synthetic inputs. It compares scan, error and tail output to [CLI fixtures](../crates/llm-guard-cli/tests/fixtures/v1/) and validates [core records](../crates/llm-guard-core/tests/fixtures/report-v1.jsonl) against the [v1 schema](../schemas/scan-report-v1.schema.json). Review fixture changes against the corresponding exit, privacy and migration rules. For a single stage use `just check-local`, `just clippy-local` or `just test-local`. Each recipe overrides an inherited `CARGO_TARGET_DIR` with the checkout’s absolute `target/` or `inspector/target/` directory. Inspect the paths without building with `just --dry-run verify-local`.
 
-`just bench-local` runs Cargo benchmark targets in the root workspace. The planned Criterion measurements are tracked separately in [the performance protocol](PERFORMANCE.md). For direct Cargo commands below, set `CARGO_TARGET_DIR="$PWD/target"` from the checkout root and use `CARGO_TARGET_DIR="$PWD/inspector/target"` for Inspector.
+`just bench-local` runs Cargo benchmark targets in the root workspace. Find the synthetic workloads in [the performance protocol](PERFORMANCE.md). For direct Cargo commands below, set `CARGO_TARGET_DIR="$PWD/target"` from the checkout root and use `CARGO_TARGET_DIR="$PWD/inspector/target"` for Inspector.
 
 ## Test Suite Overview
 
@@ -90,7 +90,7 @@ Run `just refresh-cli-reference` after intentional help changes and inspect the 
 
 ### Build and test GitHub Pages
 
-Use stable Rust from rustup, Bash, Node.js 22.12 or later, Python 3.13 and Zensical 0.1.4. Use a virtual environment if Zensical is not installed. The build script installs the matching `wasm-bindgen-cli` version under the Cargo target directory on the first run. It writes the site to `dist/`. Only that directory is uploaded by [CI](../.github/workflows/ci.yml).
+Use stable Rust from rustup, Bash, Node.js 22.12 or later, Python 3.13 and Zensical 0.1.4. Use a virtual environment if Zensical is not installed. The build script installs the matching `wasm-bindgen-cli` version under the Cargo target directory on the first run. It writes the site to `dist/`. [CI](../.github/workflows/ci.yml) stages only that directory for Pages. Verification evidence stays in separate artifacts.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -361,9 +361,21 @@ cargo test llm::rig_adapter::tests::openai_builder_sets_model_id -- --ignored
 
 ## Running Tests in CI/CD
 
-### GitHub Actions Example
+### GitHub Actions gates
 
-The [CI workflow](../.github/workflows/ci.yml) runs both workspaces and builds the demo. To reproduce the workspace test step locally, run `cargo test --locked --workspace --all-features -- --include-ignored`. See [Inspector checks](#desktop-inspector) for its separate lockfile.
+The [workflow](../.github/workflows/ci.yml) runs native checks on [Apple Silicon macOS runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners). Use the same checkout and pinned v0.10.0 tag for all comparisons. Run these checks with synthetic data and no provider credentials.
+
+| Trigger | Required evidence |
+| --- | --- |
+| Pull request to main, push to main, manual run or `v*` tag | Stable formatting, lint, locked tests and builds for both workspaces, compiler floors, [dependency policy](DEPENDENCIES.md), [line coverage](#test-coverage), contracts, migration, pilot replay, docs, WebAssembly parity and offline Chromium |
+| Monday at 06:17 UTC | Fresh advisory and license checks for both locks and a separate [performance run](PERFORMANCE.md#scheduled-checks) |
+| Manual run or `v*` tag | Also run the same hosted performance checks and retain samples |
+
+Only a push to main can deploy Pages. Deployment waits for the workspace, Inspector, coverage, compiler floor and policy jobs. A manual run verifies the checkout without deployment. A tag run produces evidence for review. See the [release checklist](RELEASE_CHECKLIST.md) for private reporting, desktop checks and authorization.
+
+Run `just verify-local` for both workspaces, contracts, downstream consumers, pilot replay and checked examples. Run `just msrv-local`, `just policy-local`, `just coverage-local`, `just pages-local` and the [offline browser checks](#browser-privacy) separately. Keep coverage and benchmark runs isolated from other builds. Use `RUST_TEST_THREADS=1` when diagnosing loopback timing failures.
+
+The [negative checks](../scripts/test_gates.py) exercise the production validators with disposable inputs. A schema pinned to version 0 must reject v1 output at `schema_version`. An example claiming exit 3 for empty input must fail on exit 0. A one-point change in a completed pilot must leave an inspectable delta and fail the gate. Run `just contracts-local` to repeat these tests.
 
 ### Pre-commit Hook
 
@@ -549,37 +561,26 @@ Test coverage helps identify untested code paths and ensure comprehensive valida
 
 ### Generating Coverage Reports
 
-**Install Coverage Tool:**
-```bash
-cargo install cargo-llvm-cov
+Run on an Apple Silicon Mac with stable rustup tools and loopback access. Keep the compiler and LLVM tools from the same toolchain.
+
+```sh
+rustup component add llvm-tools-preview
+cargo install --locked cargo-llvm-cov@0.9.4
+just coverage-local
 ```
 
-**Generate Reports:**
-```bash
-# HTML coverage report (interactive, detailed)
-cargo llvm-cov --workspace --html
+The [coverage script](../scripts/coverage.sh) runs each workspace separately. Use `bash scripts/coverage.sh workspace` for all root features and loopback tests or `bash scripts/coverage.sh inspector` for the desktop tests. Inspector excludes the shared crates already counted in the root. Both runs serialize tests and disable test profile debug information. The tool excludes dedicated test files, examples and benchmarks. Inline test modules can contribute lines. Some CLI subprocesses clear the environment and cannot return LLVM profiles. These figures describe instrumented native tests. Run browser and desktop smoke checks separately.
 
-# Open report in browser
-open target/llvm-cov/html/index.html
-
-# Terminal summary (quick overview)
-cargo llvm-cov --workspace
-
-# LCOV format for CI integration (Codecov, Coveralls)
-cargo llvm-cov --workspace --lcov --output-path lcov.info
-
-# JSON format for programmatic parsing
-cargo llvm-cov --workspace --json --output-path coverage.json
-```
-
-**Include Ignored Tests (optional):**
-```bash
-# Generate coverage including network tests
-# (Only works if loopback networking available)
-cargo llvm-cov --workspace --html -- --include-ignored
-```
+Find the summaries under `target/coverage/`. CI retains the JSON summaries for 30 days. Inspect the uncovered lines before changing a floor, record the reason and obtain independent review. The component goals below remain separate from the measured workspace gates.
 
 ### Coverage Targets
+
+Measured on 2026-12-30 from Rust source `2f8ece3` on the Apple M4 Pro, macOS arm64, Homebrew Rust 1.100.1, LLVM 23.1.8 and cargo-llvm-cov 0.9.4 using the two commands above. For Homebrew Rust set `LLVM_COV` and `LLVM_PROFDATA` to the matching LLVM binaries. Two runs differed by one covered line in the root workspace. The initial minimums allow just over one percentage point of variation. Lowering a floor requires review of the affected files and an explanation of the change.
+
+| Native test scope | Covered lines | Measured | CI minimum |
+| --- | ---: | ---: | ---: |
+| Five root workspace crates | 5,390–5,391 / 6,095 | 88.43–88.45% | 87% |
+| Inspector | 2,402 / 2,537 | 94.68% | 93% |
 
 Report coverage only with the measured revision, toolchain, command and workspace scope. The numbers below are goals.
 
@@ -588,7 +589,7 @@ Report coverage only with the measured revision, toolchain, command and workspac
 - **Risk scoring:** >95% (Heuristic algorithm is deterministic)
 - **Rule management:** >85% (Parsing, validation, caching)
 - **CLI argument parsing:** >80% (Multiple flag combinations)
-- **LLM adapters:** >70% (Network tests ignored, harder to cover)
+- **LLM adapters:** >70% (Synthetic providers and loopback transports)
 - **Reporters:** >80% (Human-readable and JSON formatting)
 
 **Priority for 100% Coverage:**
@@ -597,7 +598,7 @@ Report coverage only with the measured revision, toolchain, command and workspac
 - Risk score clamping and normalization logic
 
 **Acceptable Lower Coverage:**
-- Network adapter code (tested manually, ignored in CI)
+- External service behavior beyond the loopback fixtures
 - CLI main.rs boilerplate (integration tests cover this)
 - Generated code (serde derives, etc.)
 
@@ -692,7 +693,7 @@ cargo insta reject
 
 ### Benchmarks
 
-Follow the [reference environment and benchmark protocol](PERFORMANCE.md). The Criterion suite is planned. The exploratory measurements there use the release CLI.
+Follow the [reference environment and benchmark protocol](PERFORMANCE.md) for the release CLI, Criterion and WebAssembly measurements.
 
 ### Load Testing
 
@@ -869,32 +870,7 @@ cargo test -- --nocapture --test-threads=1 | grep "test result:"
 
 **Problem:** Tests succeed on your machine but fail on GitHub Actions
 
-**Common Causes:**
-
-1. **Network tests not ignored:**
-   ```bash
-   # Check CI logs for "requires loopback networking"
-   # Solution: Ensure all network tests marked #[ignore]
-   ```
-
-2. **Platform-specific behavior:**
-   ```bash
-   # Use conditional compilation
-   #[cfg(target_os = "macos")]
-   #[ignore = "macOS runner lacks file tailing support"]
-   ```
-
-3. **Environment variables missing:**
-   ```bash
-   # CI may not have .env file
-   # Solution: Set env vars in GitHub Actions workflow
-   ```
-
-4. **Timing/race conditions:**
-   ```bash
-   # Add explicit waits in async tests
-   tokio::time::sleep(Duration::from_millis(100)).await;
-   ```
+Use a fresh worktree, check the selected Rust version and both lockfiles, then repeat the exact failing command. The full suite includes loopback tests. Check socket permissions and machine load before treating a timeout as a regression. Keep live provider keys and personal profile files out of CI. Reproduce races with explicit synchronization and preserve existing deadline assertions.
 
 ### "No rule ID" errors
 
@@ -946,4 +922,6 @@ Lowercasing the first letter of the medium fixture adds a keyword match at the r
 
 `just test-local` runs CLI and Inspector tests with synthetic provider variables in child processes. Loopback listeners check for connections from default scans, dry runs, profile validation, preview edits and cancellation. The Inspector test watches separate saved and ambient destinations.
 
-After building Pages, run `node scripts/test-offline-pages.cjs` with Playwright available to Node and its Chromium installed. To use an existing compatible Chromium binary, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to its path. This optional test serves assets from `dist/`, disables connectivity and fails on unexpected requests or WebSockets. It checks Unicode selection, the input limit, the visible count for 100 of 512 matches, and clearing of both the editor and report on Clear and simulated page hide. It reloads with a prompt present and checks that the original example returns. It also inspects cookies, web storage, IndexedDB, cache names, the URL, history state and window name. Run `node scripts/test-pages.mjs` for CLI parity.
+### Browser privacy
+
+After building Pages, run `node scripts/test-offline-pages.cjs` with Playwright available to Node and its Chromium installed. To use an existing compatible Chromium binary, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to its path. This test serves assets from `dist/`, disables connectivity and fails on unexpected requests or WebSockets. It checks Unicode selection, the input limit, the visible count for 100 of 512 matches, and clearing of both the editor and report on Clear and simulated page hide. It reloads with a prompt present and checks that the original example returns. It also inspects cookies, web storage, IndexedDB, cache names, the URL, history state and window name. Run `node scripts/test-pages.mjs` for CLI parity.

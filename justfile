@@ -50,12 +50,22 @@ fmt-check-local:
     cargo fmt --manifest-path inspector/Cargo.toml -- --check
 
 # Run the full local verification sequence.
-verify-local: fmt-check-local evaluation-local scoring-local check-local clippy-local test-local contracts-local migration-local
+verify-local: fmt-check-local evaluation-local scoring-local check-local clippy-local test-local contracts-local migration-local pilot-local examples-local
 
 # Compare the CLI with versioned JSON fixtures, using a local review mock only.
 contracts-local:
     CARGO_TARGET_DIR="{{root_target}}" cargo build --locked -p llm-guard-cli
     uv run --with jsonschema==4.26.0 python -B scripts/check_report_contract.py
+    uv run --with jsonschema==4.26.0 python -B scripts/test_gates.py
+
+# Reproduce the pinned release before comparing all public pilot scores.
+pilot-local: compatibility-binaries
+    python3 -B scripts/check_pilot.py
+
+# Instrument each workspace separately, with the same scope as CI.
+coverage-local:
+    bash scripts/coverage.sh workspace
+    bash scripts/coverage.sh inspector
 
 # Validate the public synthetic labeling pilot without accessing any private corpus.
 evaluation-local:

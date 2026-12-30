@@ -28,4 +28,4 @@ Protect original prompt text, local revisions and excerpts, credentials, integri
 
 Masking can miss unfamiliar secret formats and reveal byte lengths. Local endpoints can forward content. Prompt and rule coverage is finite. Treat every export and verdict as sensitive. Keep independent authorization controls outside the scanner.
 
-Review this model whenever data flows or trust boundaries change. For a suspected defect, preserve only sanitized reproductions, use a verified private reporting channel, identify affected versions, contain disclosure, add regression tests and coordinate a fix and advisory. Establish and verify the private contact and supported-version policy before release. Avoid publishing sensitive reports or inventing an unverified contact.
+Review this model whenever data flows or trust boundaries change. Follow the [security response policy](../SECURITY.md) for affected versions, containment, independent review and coordinated disclosure. Promotion is blocked until a monitored private route has been verified.

@@ -3,6 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
+  schedule:
+    - cron: '17 6 * * 1'
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -12,10 +15,97 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  RUST_TEST_THREADS: '1'
 
 jobs:
+  policy:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Audit both lockfiles and enforce license and feature boundaries
+        run: |
+          cargo install --locked cargo-audit@0.22.1 cargo-deny@0.19.0
+          bash scripts/check-dependencies.sh
+
+  compiler-floors:
+    if: github.event_name != 'schedule'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install 1.95.0 1.98.0 --profile minimal
+          brew install just
+          just msrv-local
+
+  coverage:
+    if: github.event_name != 'schedule'
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [workspace, inspector]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - name: Measure locked line coverage
+        run: |
+          cargo install --locked cargo-llvm-cov@0.9.4
+          bash scripts/coverage.sh ${{ matrix.scope }}
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('target/coverage/*.json') != ''
+        with:
+          name: coverage-${{ matrix.scope }}
+          path: target/coverage/${{ matrix.scope }}.json
+          if-no-files-found: error
+          retention-days: 30
+
+  performance:
+    # Hosted samples are diagnostic. Only a quiet reference Mac can qualify a release.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-15
+    timeout-minutes: 60
+    concurrency:
+      group: performance-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Measure synthetic CLI and warm scanner workloads sequentially
+        run: |
+          cargo build --locked --release -p llm-guard-cli
+          python3 -B scripts/bench_cli.py --runs 30 --output target/cli-baseline.json
+          cargo bench --locked -p llm-guard-core --features bench-internals --bench scanner -- 'candidate_v2/'
+          test "$(find target/criterion -path '*/new/sample.json' | wc -l)" -eq 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: performance-${{ github.sha }}
+          path: |
+            target/cli-baseline.json
+            target/criterion/**/new/*.json
+          if-no-files-found: error
+          retention-days: 30
+
   inspector:
-    runs-on: macos-latest
+    if: github.event_name != 'schedule'
+    runs-on: macos-15
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: inspector
@@ -32,7 +122,9 @@ jobs:
       - run: cargo build --locked
 
   ci:
-    runs-on: macos-latest
+    if: github.event_name != 'schedule'
+    runs-on: macos-15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:
@@ -72,10 +164,19 @@ jobs:
         run: |
           cargo build --locked -p llm-guard-cli
           python3 -B scripts/check_report_contract.py
+          python3 -B scripts/test_gates.py
           bash scripts/build_docs_release.sh
           cargo build --locked -p llm-guard-core --example convert_pack
           node scripts/test-consumers.mjs
           node scripts/test-migration.mjs
+      - name: Verify the pinned pilot and fail on legacy score changes
+        run: python3 -B scripts/check_pilot.py
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('target/candidate.json') != ''
+        with:
+          name: pilot-comparison
+          path: target/candidate.json
+          retention-days: 30
       - name: Build and verify Pages, the documentation portal and Rust API
         run: |
           python3 -B scripts/check_examples.py
@@ -90,13 +191,13 @@ jobs:
           node scripts/test-portal.cjs
           node scripts/test-offline-pages.cjs
       - uses: actions/upload-pages-artifact@v4
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         with:
           path: dist
 
   deploy:
-    needs: ci
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [ci, inspector, compiler-floors, policy, coverage]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       pages: write

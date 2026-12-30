@@ -1,5 +1,7 @@
 # Data handling and limitations
 
+For a suspected vulnerability, see the [security policy](../SECURITY.md). Private intake is currently unavailable. Keep sensitive details out of public issues.
+
 This page describes v0.10.0. **Source builds** reserve `noop`, use the user profile store, require explicit project files and reject missing or empty explicit collections. They require a provider selection for live scanning and reject ambiguous live health checks. See [the updated commands](USAGE.md#optional-providers). See the [v1.0 threat model](THREAT_MODEL.md) for planned controls.
 
 ## What the scanner checks

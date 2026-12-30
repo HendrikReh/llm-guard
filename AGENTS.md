@@ -24,8 +24,12 @@ Set each published crate’s `rust-version` from actual compilation with its dep
 
 At each PR, verify formatting, lint, locked builds, tests, relevant UI and browser parity, dependency policy and documentation examples. Check schema compatibility and evaluation deltas when their inputs change. Schedule dependency audits and controlled benchmark runs. Collect measured results for both workspaces at release. See [the release criteria](PRD.md#release-criteria) for the promotion decision.
 
+## Review requirements
+
+Reviewers check module cohesion, dependency direction, validated invariants and testability against the [engine ADR](docs/ADR/0005-engine.md). For trust-boundary changes, update the [threat model](docs/THREAT_MODEL.md) and obtain independent review of failure behavior and privacy regressions. For policy, schema, scoring or coverage changes, explain baseline changes and include before and after evidence. Follow the [security response policy](SECURITY.md) for private handling. Keep sensitive evidence out of Beads and CI.
+
 ## Verification
 
-Run `just verify-local` from the assigned checkout. Use `just check-local`, `just clippy-local` and `just test-local` for focused checks. The recipes scope Cargo output separately to `target/` and `inspector/target/`. See [the testing guide](docs/TESTING_GUIDE.md#worktree-recipes) for direct commands.
+Run `just verify-local` from the assigned checkout. It checks both workspaces, synthetic pilot deltas, schemas, migration and documentation examples. Run `just coverage-local`, `just policy-local`, `just msrv-local` and `just pages-local` separately for the [CI gates](docs/TESTING_GUIDE.md#github-actions-gates). Use `just check-local`, `just clippy-local` and `just test-local` for focused checks. The recipes scope Cargo output separately to `target/` and `inspector/target/`. See [the testing guide](docs/TESTING_GUIDE.md#worktree-recipes) for direct commands.
 
 The full suite needs local sockets. Use [the testing guide](docs/TESTING_GUIDE.md) for Pages, coverage and packaging. Run appropriate checks for each change and report gaps. Verify links and examples for documentation. Record evaluation and local benchmark evidence for detection and performance changes.

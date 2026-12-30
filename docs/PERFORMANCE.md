@@ -2,6 +2,12 @@
 
 Use the local Apple Silicon machine for release comparisons. Hosted CI can check functionality. Results from other machines are informational.
 
+## Scheduled checks
+
+The [CI workflow](../.github/workflows/ci.yml) runs the CLI protocol and the candidate Criterion group in sequence on Monday at 06:17 UTC, on manual dispatch and on version tags. It uses a dedicated hosted arm64 job, default bundled rules for the CLI, synthetic inputs, no live review and 30 measured samples per case. The CLI checks report consistency, counts and limits. Inspect the 30-day performance artifact for raw CLI measurements, host metadata and Criterion results. Compare like workloads and environments. A change of hosted hardware requires fresh context.
+
+For release qualification, repeat the full protocol on the quiet reference Mac and review the limits below. A hosted pass provides diagnostic evidence only. Keep the local Mac isolated from untrusted workflow code.
+
 ## Reference environment
 
 Verified during planning on 2026-12-30. Apple M4 Pro, 10 performance and 4 efficiency cores, 64 GiB unified memory, macOS 27.3 (26C62), aarch64-apple-darwin, Homebrew rustc and Cargo 1.100.1, LLVM 23.1.8. The checkout and target reside on the external OWC Envoy Ultra volume. Include the drive and connection in file benchmarks. Record any environment changes before comparing runs.
