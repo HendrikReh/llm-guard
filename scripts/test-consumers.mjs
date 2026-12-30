@@ -62,7 +62,7 @@ for (const [input, code, expected] of [
 
 // Supply a minimal DOM and replace only the WASM import. Both versions use
 // their own analyze(), rendering and error path. Never execute report text.
-async function displays(source, record) {
+async function displays(source, record, prompt = "private-marker api key") {
   const nodes = new Map();
   const element = () => ({
     style: {}, value: "test", addEventListener() {}, append() {}, replaceChildren() {},
@@ -71,11 +71,12 @@ async function displays(source, record) {
     if (!nodes.has(id)) nodes.set(id, element());
     return nodes.get(id);
   };
+  byId("prompt").value = byId("prompt").defaultValue = prompt;
   const document = { getElementById: byId, addEventListener() {}, querySelectorAll: () => [], createElement: element };
   const engine = { default() {}, max_input_chars: () => 4096, scan: () => JSON.stringify(record) };
   const body = source.replace('await import("./scanner.js")', "mock");
   assert.notEqual(body, source);
-  await runInNewContext("(async () => {\n" + body + "\n})()", { document, TextEncoder, mock: engine });
+  await runInNewContext("(async () => {\n" + body + "\n})()", { document, window: { addEventListener() {} }, TextEncoder, mock: engine });
   if (byId("results").hidden) {
     assert.match(byId("status").textContent, /Scan failed/);
     assert.equal(byId("json").textContent, "");
@@ -101,5 +102,19 @@ for (const [record, before, now] of [
   assert.equal(await displays(released, record), before);
   assert.equal(await displays(current, record), now,
                "Unexpected source display for " + JSON.stringify([record.status, record.risk_band, record.risk_score]));
+}
+// Both endpoints must be UTF-8 boundaries, even within the byte limit.
+assert.equal(await displays(current, low, "a".repeat(14) + "🦀api key"), false);
+assert.equal(await displays(current, low, "a".repeat(20) + "🦀"), false);
+// Do not render a partial, contradictory or over-disclosing local report.
+for (const change of [
+  { total_findings: 0 }, { retained_findings: 0 }, { disclosed_findings: 0 },
+  { total_findings: 2 }, { findings_truncated: true }, { retained_findings: "1" },
+  { total_findings: -1 }, { total_findings: 1.5, findings_truncated: true },
+  { llm_verdict: { label: "safe" } }, { rules_sha256: "" }, { engine_version: undefined },
+  { findings: [{ ...low.findings[0], excerpt: "private-marker" }] },
+  { findings: [{ ...low.findings[0], span: [15, 23] }] },
+]) {
+  assert.equal(await displays(current, { ...low, ...change }), false, Object.keys(change)[0]);
 }
 console.log("Released and current browser readers, v1 CLI consumer and tail snapshots checked.");

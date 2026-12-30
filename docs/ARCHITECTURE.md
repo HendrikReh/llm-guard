@@ -56,7 +56,9 @@ The implementation below describes v0.10.0. See the [target architecture](#targe
 
 The [Inspector review controller](../inspector/src/providers/review.rs) resolves explicit references through the same provider settings code as the CLI. A background Keychain lookup receives the profile and credential store only. The callback checks the profile generation and current revision before opening a preview, or compares the current form before showing a validation result. The dialog rechecks the draft, disclosure switch and displayed JSON on confirmation. Moving the prepared request into the send task preserves its body and authentication. Dropping the cancellation sender stops the local HTTP future, including retry waits. A generation check discards stale completions even if the response and cancellation race.
 
-The [browser entry point](../crates/llm-guard-web/src/lib.rs) uses the bundled rules and the same JSON reporter. For the WebAssembly target, Cargo excludes the LLM adapters and their HTTP dependencies. The page maps UTF-8 byte ranges back to the UTF-16 offsets the browser needs to select text.
+The [browser entry point](../crates/llm-guard-web/src/lib.rs) prepares the bundled scanner on the first input within the 4,096 Unicode scalar limit. A `LazyLock` shares the initialization result across calls in that WebAssembly instance. Each call runs synchronously on the browser thread behind the existing Promise API and writes a fresh standard JSON report. The scanner caches neither prompts nor reports. Cargo excludes the LLM adapters and their HTTP dependencies from the WebAssembly build.
+
+The [demo](../site/app.js) checks the schema version, completion status, local review policy and score before rendering. In a standard report the disclosed count and retained count must both equal the number of rows. When the total is larger, the page shows how many matches it can display. It checks UTF-8 byte boundaries before mapping a selected span to the UTF-16 offsets the editor needs.
 
 ## Crate Responsibilities
 
@@ -111,7 +113,7 @@ Masking runs once after selection when at least one finding survives. Local repo
 
 ## Target architecture for v1
 
-Source builds use `CompiledScanner::bundled()?` or `CompiledScanner::builder().from_repository(&repo)?` before scanning. Call `scanner.scan(text)?` synchronously. A shared instance supports concurrent scans. The CLI compiles before reading input, Inspector stores the initialization result, and the browser caches it per thread behind the existing Promise API. Explicit `scanner.reload(&repo)?` rereads files and swaps matchers only after successful compilation. See [Rust API migration](MIGRATION.md#rust-scanner-api) for the synchronous replacements and extension points.
+Source builds use `CompiledScanner::bundled()?` or `CompiledScanner::builder().from_repository(&repo)?` before scanning. Call `scanner.scan(text)?` synchronously. A shared instance supports concurrent scans. The CLI compiles before reading input, Inspector stores the initialization result, and the browser shares one immutable snapshot per WebAssembly instance. Explicit `scanner.reload(&repo)?` rereads files and swaps matchers only after successful compilation. See [Rust API migration](MIGRATION.md#rust-scanner-api) for the synchronous replacements and extension points.
 
 ```text
 CLI / Inspector ──→ configuration, credentials and policy

@@ -107,7 +107,9 @@ Run `python3 -B scripts/check_portal.py` to recheck local links, fragments, asse
 
 Open [the local demo](http://127.0.0.1:8000/) and check the sample buttons, match selection, JSON view and a custom prompt. Switch themes and confirm both Inspector screenshots change. Expand the YAML example at desktop and phone widths.
 
-The Node check compares browser and CLI reports for all three example files, verifies the demo’s input limit and checks the README and site download URLs against the linked release tag. It runs offline after the build. Change `site/` or `crates/llm-guard-web/` and rebuild to refresh `dist/`.
+The [Node check](../scripts/test-pages.mjs) compares 14 complete WebAssembly reports with CLI JSON and exit codes. Cases include all three examples, empty input, combining marks, emoji, 4,095 and 4,096 Unicode scalars, and 100, 101 and 512 matches. It starts overlapping Promise calls on one instance, checks rejection of 4,097 ASCII and astral characters separately, and repeats the accepted inputs to detect state leaking across scans. It also checks the README and site download URLs against the release tag. The check runs offline after the build. Rebuild `dist/` after changes to `site/` or `crates/llm-guard-web/`.
+
+Run `cargo test --locked -p llm-guard-web` for the native initialization check. A test-only counter verifies zero builds after an oversized first input and one build across subsequent scans and rejections.
 
 ### Homebrew packages
 
@@ -944,4 +946,4 @@ Lowercasing the first letter of the medium fixture adds a keyword match at the r
 
 `just test-local` runs CLI and Inspector tests with synthetic provider variables in child processes. Loopback listeners check for connections from default scans, dry runs, profile validation, preview edits and cancellation. The Inspector test watches separate saved and ambient destinations.
 
-After building Pages, run `node scripts/test-offline-pages.cjs` with Playwright available to Node and its Chromium installed. To use an existing compatible Chromium binary, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to its path. This optional browser test fulfills asset requests from `dist/`, disables connectivity, scans two prompts and clears the editor. It fails on unexpected requests or WebSockets. The initial site and WASM downloads are separate from prompt processing. Run `node scripts/test-pages.mjs` for CLI parity.
+After building Pages, run `node scripts/test-offline-pages.cjs` with Playwright available to Node and its Chromium installed. To use an existing compatible Chromium binary, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to its path. This optional test serves assets from `dist/`, disables connectivity and fails on unexpected requests or WebSockets. It checks Unicode selection, the input limit, the visible count for 100 of 512 matches, and clearing of both the editor and report on Clear and simulated page hide. It reloads with a prompt present and checks that the original example returns. It also inspects cookies, web storage, IndexedDB, cache names, the URL, history state and window name. Run `node scripts/test-pages.mjs` for CLI parity.
