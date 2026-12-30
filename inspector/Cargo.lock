@@ -4222,7 +4222,6 @@ dependencies = [
  "anyhow",
  "clap",
  "dirs 6.0.0",
- "futures",
  "gpui-kit",
  "llm-guard-core",
  "llm-guard-providers",

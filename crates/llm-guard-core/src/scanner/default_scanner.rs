@@ -1,7 +1,8 @@
 use std::{cmp::Ordering, collections::BTreeMap, sync::Arc};
 
 use aho_corasick::AhoCorasick;
-use anyhow::{Context, Result};
+
+use anyhow::Result;
 use regex::Regex;
 
 use super::{
@@ -15,7 +16,68 @@ use tracing::{debug, instrument, trace};
 const DEFAULT_CONTEXT_WINDOW: usize = 64;
 const MAX_EXCERPT_CHARS: usize = 240;
 
-/// Scanner implementation backed by rule repository, combining keyword and regex matching.
+/// Immutable snapshot of a validated pack. All matcher construction happens at build time.
+pub struct CompiledScanner {
+    compiled: CompiledRules,
+    config: RiskConfig,
+}
+
+/// Construct a scanner from an explicit pack, a file repository or bundled rules.
+#[derive(Default)]
+pub struct ScannerBuilder {
+    config: RiskConfig,
+}
+impl ScannerBuilder {
+    pub fn with_config(mut self, config: RiskConfig) -> Self {
+        self.config = config;
+        self
+    }
+    pub fn build(self, rules: &[Rule]) -> Result<CompiledScanner, ScanError> {
+        self.config.validate()?;
+        Ok(CompiledScanner {
+            compiled: CompiledRules::compile(rules)?,
+            config: self.config,
+        })
+    }
+    pub fn from_repository(
+        self,
+        repo: &super::file_repository::FileRuleRepository,
+    ) -> Result<CompiledScanner, ScanError> {
+        self.build(&repo.load()?)
+    }
+}
+impl CompiledScanner {
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_find(&self, input: &str) -> Result<Vec<Finding>, ScanError> {
+        CompiledRules::find(&self.compiled, input)
+    }
+    #[cfg(feature = "bench-internals")]
+    #[doc(hidden)]
+    pub fn bench_score(&self, findings: &[Finding], text_len: usize) -> ScoreBreakdown {
+        score_findings(&self.config, findings, text_len)
+    }
+    pub fn builder() -> ScannerBuilder {
+        ScannerBuilder::default()
+    }
+    pub fn bundled() -> Result<Self, ScanError> {
+        Self::builder().from_repository(&super::file_repository::FileRuleRepository::bundled())
+    }
+    pub fn scan(&self, input: &str) -> Result<ScanReport, ScanError> {
+        self.compiled.scan(input, &self.config)
+    }
+    /// Read a fresh snapshot, keeping this scanner usable if compilation fails.
+    pub fn reload(
+        &mut self,
+        repo: &super::file_repository::FileRuleRepository,
+    ) -> Result<(), ScanError> {
+        let next = CompiledRules::compile(&repo.read_fresh()?)?;
+        self.compiled = next;
+        Ok(())
+    }
+}
+
+/// Compatibility adapter for existing asynchronous repository implementations.
 pub struct DefaultScanner<R: RuleRepository> {
     rule_repo: Arc<R>,
     config: RiskConfig,
@@ -53,8 +115,34 @@ impl<R: RuleRepository> DefaultScanner<R> {
             e.downcast::<ScanError>()
                 .unwrap_or_else(|_| RuleSourceError::Unavailable.into())
         })?;
-        Self::compile(&rules)
+        CompiledRules::compile(&rules)
     }
+    #[cfg(test)]
+    fn score_findings(&self, findings: &[Finding], text_len: usize) -> ScoreBreakdown {
+        score_findings(&self.config, findings, text_len)
+    }
+}
+
+#[async_trait::async_trait]
+impl<R> Scanner for DefaultScanner<R>
+where
+    R: RuleRepository + 'static,
+{
+    #[instrument(name = "scan_text", skip(self, input), fields(input_len = input.len()))]
+    async fn scan(&self, input: &str) -> Result<ScanReport> {
+        let current;
+        let compiled = match &self.prepared {
+            Some(prepared) => prepared,
+            None => {
+                current = self.compile_rules().await?;
+                &current
+            }
+        };
+
+        Ok(compiled.scan(input, &self.config)?)
+    }
+}
+impl CompiledRules {
     fn compile(rules: &[Rule]) -> Result<CompiledRules, ScanError> {
         if rules.is_empty() {
             return Err(RuleSourceError::Empty.into());
@@ -117,7 +205,7 @@ impl<R: RuleRepository> DefaultScanner<R> {
         });
     }
 
-    fn find(compiled: &CompiledRules, input: &str) -> Result<Vec<Finding>> {
+    fn find(compiled: &CompiledRules, input: &str) -> Result<Vec<Finding>, ScanError> {
         let mut findings = Vec::new();
         let masked = once_cell::unsync::Lazy::new(|| crate::privacy::mask_sensitive(input));
 
@@ -149,104 +237,16 @@ impl<R: RuleRepository> DefaultScanner<R> {
         });
         for finding in &findings {
             super::ByteSpan::in_text(input, finding.span)?;
-            finding
-                .validate()
-                .context("scanner emitted invalid finding")?;
+            finding.validate().map_err(|_| ScanError::Detector)?;
         }
 
         Ok(findings)
     }
 
-    // Exercise the same hot paths without charging the scorer for matching.
-    #[cfg(feature = "bench-internals")]
-    #[doc(hidden)]
-    pub fn bench_find(&self, input: &str) -> Result<Vec<Finding>> {
-        Self::find(
-            self.prepared.as_ref().context("prepare before measuring")?,
-            input,
-        )
-    }
-
-    #[cfg(feature = "bench-internals")]
-    #[doc(hidden)]
-    pub fn bench_score(&self, findings: &[Finding], text_len: usize) -> ScoreBreakdown {
-        self.score_findings(findings, text_len)
-    }
-
-    fn score_findings(&self, findings: &[Finding], text_len: usize) -> ScoreBreakdown {
-        let mut family_map: BTreeMap<String, FamilyContribution> = BTreeMap::new();
-        let mut raw_total = 0.0;
-        let mut adjusted_total = 0.0;
-
-        for finding in findings {
-            let family_key = finding
-                .rule_id
-                .split('_')
-                .next()
-                .unwrap_or(&finding.rule_id)
-                .to_ascii_uppercase();
-            let entry =
-                family_map
-                    .entry(family_key.clone())
-                    .or_insert_with(|| FamilyContribution {
-                        family: family_key,
-                        occurrences: 0,
-                        raw_weight: 0.0,
-                        adjusted_weight: 0.0,
-                    });
-            entry.occurrences += 1;
-            entry.raw_weight += finding.weight;
-            let multiplier = if entry.occurrences > 1 {
-                self.config.family_dampening
-            } else {
-                1.0
-            };
-            let adjusted = finding.weight * multiplier;
-            entry.adjusted_weight += adjusted;
-            raw_total += finding.weight;
-            adjusted_total += adjusted;
-        }
-
-        let mut family_contributions: Vec<_> = family_map.into_values().collect();
-        family_contributions.sort_by(|a, b| {
-            b.adjusted_weight
-                .partial_cmp(&a.adjusted_weight)
-                .unwrap_or(Ordering::Equal)
-                .then_with(|| {
-                    b.raw_weight
-                        .partial_cmp(&a.raw_weight)
-                        .unwrap_or(Ordering::Equal)
-                })
-        });
-
-        ScoreBreakdown {
-            raw_total,
-            adjusted_total,
-            length_factor: self.config.length_factor(text_len),
-            family_contributions,
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl<R> Scanner for DefaultScanner<R>
-where
-    R: RuleRepository + 'static,
-{
-    #[instrument(name = "scan_text", skip(self, input), fields(input_len = input.len()))]
-    async fn scan(&self, input: &str) -> Result<ScanReport> {
-        let current;
-        let compiled = match &self.prepared {
-            Some(prepared) => prepared,
-            None => {
-                current = self.compile_rules().await?;
-                &current
-            }
-        };
-
-        let findings = Self::find(compiled, input)?;
+    fn scan(&self, input: &str, config: &RiskConfig) -> Result<ScanReport, ScanError> {
+        let findings = Self::find(self, input)?;
         let normalized_len = input.chars().count();
-        let breakdown = self.score_findings(&findings, normalized_len);
+        let breakdown = score_findings(config, &findings, normalized_len);
         let risk_score = breakdown.risk_score();
         debug!(findings = findings.len(), %risk_score, "scan completed");
 
@@ -255,11 +255,62 @@ where
             normalized_len,
             None,
             breakdown,
-            &self.config.thresholds,
+            &config.thresholds,
         ))
     }
 }
+fn score_findings(config: &RiskConfig, findings: &[Finding], text_len: usize) -> ScoreBreakdown {
+    let mut family_map: BTreeMap<String, FamilyContribution> = BTreeMap::new();
+    let mut raw_total = 0.0;
+    let mut adjusted_total = 0.0;
 
+    for finding in findings {
+        let family_key = finding
+            .rule_id
+            .split('_')
+            .next()
+            .unwrap_or(&finding.rule_id)
+            .to_ascii_uppercase();
+        let entry = family_map
+            .entry(family_key.clone())
+            .or_insert_with(|| FamilyContribution {
+                family: family_key,
+                occurrences: 0,
+                raw_weight: 0.0,
+                adjusted_weight: 0.0,
+            });
+        entry.occurrences += 1;
+        entry.raw_weight += finding.weight;
+        let multiplier = if entry.occurrences > 1 {
+            config.family_dampening
+        } else {
+            1.0
+        };
+        let adjusted = finding.weight * multiplier;
+        entry.adjusted_weight += adjusted;
+        raw_total += finding.weight;
+        adjusted_total += adjusted;
+    }
+
+    let mut family_contributions: Vec<_> = family_map.into_values().collect();
+    family_contributions.sort_by(|a, b| {
+        b.adjusted_weight
+            .partial_cmp(&a.adjusted_weight)
+            .unwrap_or(Ordering::Equal)
+            .then_with(|| {
+                b.raw_weight
+                    .partial_cmp(&a.raw_weight)
+                    .unwrap_or(Ordering::Equal)
+            })
+    });
+
+    ScoreBreakdown {
+        raw_total,
+        adjusted_total,
+        length_factor: config.length_factor(text_len),
+        family_contributions,
+    }
+}
 fn extract_excerpt(input: &str, span: Span, window: Option<usize>) -> String {
     let window = window.unwrap_or(DEFAULT_CONTEXT_WINDOW);
     let start = saturating_char_boundary(input, span.0.saturating_sub(window));

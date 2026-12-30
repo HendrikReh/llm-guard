@@ -25,7 +25,7 @@ The implementation below describes v0.10.0. See the [target architecture](#targe
 ┌────────────────────────┐
 │ llm-guard-core::scanner│
 │ - RuleRepository       │───┐  embedded rules or --rules-dir
-│ - DefaultScanner       │   │
+│ - CompiledScanner      │   │
 └────────┬───────────────┘   │
          │ findings (rule id, span, excerpt, weight)
          ▼                   │
@@ -101,7 +101,7 @@ docs/
 
 ## Target architecture for v1
 
-The current web bridge creates a scanner per call. The native CLI and Inspector already reuse prepared matchers. A shared compiled core makes reuse the default for all three.
+Source builds use `CompiledScanner::bundled()?` or `CompiledScanner::builder().from_repository(&repo)?` before scanning. Call `scanner.scan(text)?` synchronously. A shared instance supports concurrent scans. The CLI compiles before reading input, Inspector stores the initialization result, and the browser caches it per thread behind the existing Promise API. Explicit `scanner.reload(&repo)?` rereads files and swaps matchers only after successful compilation. Existing async `DefaultScanner` and repository traits remain compatibility adapters.
 
 ```text
 CLI / Inspector ──→ configuration, credentials and policy

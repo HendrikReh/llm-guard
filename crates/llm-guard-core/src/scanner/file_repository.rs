@@ -118,16 +118,16 @@ impl FileRuleRepository {
     }
     /// Load and validate this repository snapshot.
     pub fn load(&self) -> Result<Vec<Rule>> {
-        let rules = self.cache.get_or_try_init(|| {
-            let mut seen = HashSet::new();
-            let mut rules = self.load_keywords(&mut seen)?;
-            rules.extend(self.load_patterns(&mut seen)?);
-            if rules.is_empty() {
-                return Err(RuleSourceError::Empty.into());
-            }
-            Ok::<_, ScanError>(rules)
-        })?;
-        Ok(rules.clone())
+        self.cache.get_or_try_init(|| self.read_fresh()).cloned()
+    }
+    pub(super) fn read_fresh(&self) -> Result<Vec<Rule>> {
+        let mut seen = HashSet::new();
+        let mut rules = self.load_keywords(&mut seen)?;
+        rules.extend(self.load_patterns(&mut seen)?);
+        if rules.is_empty() {
+            return Err(RuleSourceError::Empty.into());
+        }
+        Ok(rules)
     }
 }
 #[async_trait::async_trait]

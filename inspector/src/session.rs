@@ -1,8 +1,7 @@
-use std::{collections::VecDeque, sync::Arc};
+use std::collections::VecDeque;
 
-use futures::executor::block_on;
 use gpui_kit::component::diff::DiffFile;
-use llm_guard_core::{DefaultScanner, FileRuleRepository, ScanReport, Scanner};
+use llm_guard_core::{CompiledScanner, ScanError, ScanReport};
 use similar::TextDiff;
 
 pub const MAX_CHARS: usize = 4096;
@@ -15,7 +14,7 @@ pub struct Revision {
 }
 
 pub struct Session {
-    scanner: DefaultScanner<FileRuleRepository>,
+    scanner: Result<CompiledScanner, ScanError>,
     pub revisions: VecDeque<Revision>,
     pub selected: usize,
 }
@@ -23,8 +22,7 @@ pub struct Session {
 impl Session {
     pub fn new() -> Self {
         // Bundled rule loading and scanning are in-memory operations with no provider calls.
-        let scanner = DefaultScanner::new(Arc::new(FileRuleRepository::bundled()));
-        let scanner = block_on(scanner.prepare()).expect("invalid bundled rule pack");
+        let scanner = CompiledScanner::bundled();
         Self {
             scanner,
             revisions: VecDeque::new(),
@@ -61,7 +59,12 @@ impl Session {
             self.selected = self.revisions.len() - 1;
             return Ok(());
         }
-        let report = block_on(self.scanner.scan(text)).map_err(|e| e.to_string())?;
+        let report = self
+            .scanner
+            .as_ref()
+            .map_err(|e| e.to_string())?
+            .scan(text)
+            .map_err(|e| e.to_string())?;
         let number = self.revisions.back().map_or(1, |r| r.number + 1);
         if self.revisions.len() == MAX_REVISIONS {
             self.revisions.pop_front();

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
-use std::sync::Arc;
+use std::cell::OnceCell;
 
-use llm_guard_core::{render_report, DefaultScanner, FileRuleRepository, OutputFormat, Scanner};
+use llm_guard_core::{render_report, CompiledScanner, OutputFormat, ScanError};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -15,10 +15,17 @@ pub async fn scan(input: String) -> Result<String, JsError> {
     if input.chars().count() > max_input_chars() {
         return Err(JsError::new("Prompt exceeds the browser size limit."));
     }
-    let scanner = DefaultScanner::new(Arc::new(FileRuleRepository::bundled()));
-    let report = scanner
-        .scan(&input)
-        .await
-        .map_err(|error| JsError::new(&error.to_string()))?;
+    thread_local! {
+        static SCANNER: OnceCell<Result<CompiledScanner, ScanError>> = const { OnceCell::new() };
+    }
+    let report = SCANNER.with(|cell| {
+        let scanner = cell
+            .get_or_init(CompiledScanner::bundled)
+            .as_ref()
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        scanner
+            .scan(&input)
+            .map_err(|e| JsError::new(&e.to_string()))
+    })?;
     render_report(&report, OutputFormat::Json).map_err(|error| JsError::new(&error.to_string()))
 }
