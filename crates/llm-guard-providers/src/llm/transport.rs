@@ -75,7 +75,9 @@ pub(super) fn client(settings: &LlmSettings) -> Result<Client> {
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .user_agent(concat!("llm-guard/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(settings.timeout_secs.unwrap_or(30)))
+        .timeout(Duration::from_secs(
+            settings.timeout_secs.unwrap_or(super::DEFAULT_TIMEOUT_SECS),
+        ))
         .resolve("localhost", SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
     let base = settings
         .endpoint

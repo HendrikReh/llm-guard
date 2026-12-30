@@ -136,11 +136,7 @@ impl LlmSettings {
             .map(|v| v.parse::<u32>())
             .transpose()
             .context("invalid LLM retry count")?
-            .unwrap_or(if kind == super::ProviderKind::Hermes {
-                0
-            } else {
-                super::transport::MAX_RETRIES
-            });
+            .unwrap_or(kind.capabilities().default_retries);
         anyhow::ensure!(timeout_secs != Some(0), "timeout_secs must be positive");
         let api_version = get_trimmed(Self::API_VERSION_ENV);
 

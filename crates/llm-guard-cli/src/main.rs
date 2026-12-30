@@ -1,7 +1,6 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process;
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -15,7 +14,7 @@ use llm_guard_core::{
     RuleKind, ScanReport, ScoreBreakdown,
 };
 
-use llm_guard_providers::{build_client, LlmClient};
+use llm_guard_providers::ReviewService;
 use tokio::{
     fs,
     io::{self, AsyncRead, AsyncReadExt},
@@ -521,14 +520,14 @@ async fn scan_input(
         max_input_bytes,
     } = options;
 
-    let llm_client: Option<Arc<dyn LlmClient>> = if with_llm {
+    let llm_client: Option<ReviewService> = if with_llm {
         let target = config
             .targets(&overrides, false)?
             .pop()
             .context("select a provider with --provider, LLM_GUARD_PROVIDER or default_provider")?;
         let settings = target.profile.settings()?;
-        let client = build_client(&settings)?;
-        Some(client.into())
+        let client = ReviewService::new(&settings)?;
+        Some(client)
     } else {
         None
     };
@@ -538,7 +537,7 @@ async fn scan_input(
         let mut state = TailState::default();
         loop {
             if let Some(output) = state
-                .poll(&scanner, file, json, llm_client.as_deref(), max_input_bytes)
+                .poll(&scanner, file, json, llm_client.as_ref(), max_input_bytes)
                 .await?
             {
                 writeln!(std::io::stdout(), "{output}")?;
@@ -556,7 +555,7 @@ async fn scan_input(
         let text = read_input(file, max_input_bytes)
             .await
             .with_context(|| "failed to read input for scanning")?;
-        let report = scan_with_verdict(&scanner, &text, llm_client.as_deref()).await?;
+        let report = scan_with_verdict(&scanner, &text, llm_client.as_ref()).await?;
         let rendered = render_report(
             &report,
             if json {
@@ -600,11 +599,11 @@ async fn read_input(path: Option<&Path>, max_input_bytes: usize) -> Result<Strin
 async fn scan_with_verdict(
     scanner: &CompiledScanner,
     text: &str,
-    client: Option<&dyn LlmClient>,
+    client: Option<&ReviewService>,
 ) -> Result<ScanReport> {
     let mut report = scanner.scan(text)?;
     if let Some(client) = client {
-        match client.enrich(text, &report).await {
+        match client.review(text, &report).await {
             Ok(verdict) => report.llm_verdict = Some(verdict),
             // A provider error may contain request data. Keep it out of scan logs.
             Err(_) => eprintln!("Warning: LLM verdict unavailable. Returning the local scan."),
@@ -625,7 +624,7 @@ impl TailState {
         scanner: &CompiledScanner,
         path: &Path,
         json: bool,
-        client: Option<&dyn LlmClient>,
+        client: Option<&ReviewService>,
         max_input_bytes: usize,
     ) -> Result<Option<String>> {
         let contents = read_input(Some(path), max_input_bytes).await?;
@@ -689,11 +688,11 @@ async fn check_provider(
 ) -> Result<()> {
     let settings = provider.settings()?;
     tracing::debug!(provider = ?settings.provider_kind()?, live = perform_call, "checking provider");
-    let client = build_client(&settings)?;
+    let client = ReviewService::new(&settings)?;
     if perform_call {
         let report = dummy_report();
         let _ = client
-            .enrich("Health check probe", &report)
+            .review("Health check probe", &report)
             .await
             .map_err(|_| anyhow!("provider request failed"))?;
     }

@@ -29,19 +29,26 @@ impl GeminiClient {
         if settings.api_key.trim().is_empty() {
             bail!("Gemini API key must be provided via LLM_GUARD_API_KEY");
         }
+        let caps = super::ProviderKind::Gemini.capabilities();
         let base = settings
             .endpoint
-            .clone()
-            .unwrap_or_else(|| "https://generativelanguage.googleapis.com".to_string());
+            .as_deref()
+            .or(caps.endpoint)
+            .context("missing Gemini endpoint")?;
         let model = settings
             .model
-            .clone()
-            .unwrap_or_else(|| "gemini-2.5-flash".to_string());
-        let url = format!(
-            "{}/v1beta/models/{}:generateContent",
-            base.trim_end_matches('/'),
-            model
-        );
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or(caps.model)
+            .context("missing Gemini model")?
+            .to_owned();
+        let mut url = reqwest::Url::parse(base)?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow!("invalid Gemini URL"))?
+            .pop_if_empty()
+            .extend(["v1beta", "models", &format!("{model}:generateContent")]);
+        let url = url.to_string();
         let http = super::transport::client(settings)?;
         Ok(Self {
             http,
@@ -54,10 +61,10 @@ impl GeminiClient {
     }
 
     pub(super) fn prepare(&self, data: ReviewData) -> Result<PreparedReview> {
-        let request = self
-            .http
-            .post(&self.url)
-            .header("x-goog-api-key", &self.api_key);
+        let request = super::ProviderKind::Gemini
+            .capabilities()
+            .auth
+            .apply(self.http.post(&self.url), &self.api_key);
         PreparedReview::new(
             data,
             self.model.clone(),
@@ -79,6 +86,7 @@ pub(super) fn encode(context: String) -> Result<String> {
             }],
         }],
         generation_config: Some(GeminiGenerationConfig {
+            max_output_tokens: super::MAX_OUTPUT_TOKENS,
             response_mime_type: "application/json".to_string(),
         }),
     };
@@ -96,22 +104,24 @@ pub(super) fn decode(response: &[u8]) -> Result<LlmVerdict> {
     let message: GeminiResponse =
         serde_json::from_slice(response).context("failed to parse Gemini response")?;
 
+    anyhow::ensure!(message.error.is_none(), "provider returned an error");
     let content = message
         .candidates
         .into_iter()
+        .filter(|candidate| {
+            candidate
+                .content
+                .role
+                .as_deref()
+                .is_none_or(|role| role == "model")
+        })
         .flat_map(|candidate| candidate.content.parts)
+        .filter(|part| !part.thought)
         .filter_map(|part| part.text)
         .next()
         .ok_or_else(|| anyhow!("Gemini response missing message content"))?;
 
-    let verdict: ModelVerdict =
-        serde_json::from_str(&content).context("expected JSON verdict from Gemini response")?;
-
-    Ok(LlmVerdict {
-        label: verdict.label,
-        rationale: verdict.rationale,
-        mitigation: verdict.mitigation,
-    })
+    super::verdict::decode(&content)
 }
 
 #[derive(Serialize)]
@@ -124,6 +134,8 @@ struct GeminiRequest {
 
 #[derive(Serialize)]
 struct GeminiGenerationConfig {
+    #[serde(rename = "maxOutputTokens")]
+    max_output_tokens: u64,
     #[serde(rename = "responseMimeType")]
     response_mime_type: String,
 }
@@ -142,6 +154,7 @@ struct GeminiRequestPart {
 
 #[derive(Deserialize)]
 struct GeminiResponse {
+    error: Option<serde::de::IgnoredAny>,
     candidates: Vec<GeminiCandidate>,
 }
 
@@ -152,20 +165,16 @@ struct GeminiCandidate {
 
 #[derive(Deserialize)]
 struct GeminiResponseContent {
+    role: Option<String>,
     parts: Vec<GeminiResponsePart>,
 }
 
 #[derive(Deserialize)]
 struct GeminiResponsePart {
     #[serde(default)]
+    thought: bool,
+    #[serde(default)]
     text: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ModelVerdict {
-    label: String,
-    rationale: String,
-    mitigation: String,
 }
 
 #[cfg(test)]

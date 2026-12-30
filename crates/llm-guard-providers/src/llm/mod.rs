@@ -1,4 +1,12 @@
 mod anthropic;
+mod capabilities;
+mod service;
+mod verdict;
+pub use capabilities::{
+    Authentication, Protocol, ProviderCapabilities, StructuredOutput, DEFAULT_TIMEOUT_SECS,
+    MAX_OUTPUT_TOKENS,
+};
+pub use service::ReviewService;
 mod azure;
 mod gemini;
 mod openai;
@@ -51,25 +59,7 @@ impl LlmClient for NoopLlmClient {
 }
 
 pub fn build_client(settings: &LlmSettings) -> Result<Box<dyn LlmClient>> {
-    let kind = ProviderKind::from_provider(settings.provider.trim())?;
-    transport::validate(settings)?;
-    match kind {
-        ProviderKind::OpenRouter
-        | ProviderKind::Ollama
-        | ProviderKind::Omlx
-        | ProviderKind::Hermes => Ok(Box::new(OpenAiClient::new(settings)?)),
-        ProviderKind::Noop => Ok(Box::new(NoopLlmClient)),
-        ProviderKind::Gemini => {
-            // Use standalone Gemini client to avoid rig deserialization issues
-            Ok(Box::new(GeminiClient::new(settings)?))
-        }
-        ProviderKind::Rig => {
-            bail!("Select a specific rig-enabled provider (e.g. openai) in LLM_GUARD_PROVIDER")
-        }
-        other => Ok(Box::new(rig_adapter::RigLlmClient::for_kind(
-            other, settings,
-        )?)),
-    }
+    Ok(Box::new(ReviewService::new(settings)?))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,23 +77,6 @@ pub enum ProviderKind {
 }
 
 impl ProviderKind {
-    pub fn key_optional(self) -> bool {
-        matches!(self, Self::Noop | Self::Ollama | Self::Omlx | Self::Hermes)
-    }
-
-    pub fn default_endpoint(self) -> Option<&'static str> {
-        Some(match self {
-            Self::OpenRouter => "https://openrouter.ai/api/v1",
-            Self::Ollama => "http://127.0.0.1:11434/v1",
-            Self::Omlx => "http://127.0.0.1:8000/v1",
-            Self::Hermes => "http://127.0.0.1:8642/v1",
-            Self::OpenAi => "https://api.openai.com/v1",
-            Self::Anthropic => "https://api.anthropic.com",
-            Self::Gemini => "https://generativelanguage.googleapis.com",
-            _ => return None,
-        })
-    }
-
     pub fn from_provider(name: &str) -> Result<Self> {
         match name.to_ascii_lowercase().as_str() {
             "noop" => Ok(ProviderKind::Noop),

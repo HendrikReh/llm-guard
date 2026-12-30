@@ -58,7 +58,7 @@ impl LlmClient for AnthropicClient {
                 role: "user".into(),
                 content: self.review.scan_context(input, report),
             }],
-            max_tokens: 200,
+            max_tokens: super::MAX_OUTPUT_TOKENS,
         };
 
         let request = self
@@ -79,14 +79,7 @@ impl LlmClient for AnthropicClient {
             .find_map(|part| part.text)
             .ok_or_else(|| anyhow!("Anthropic response missing message content"))?;
 
-        let verdict: ModelVerdict = serde_json::from_str(&content)
-            .map_err(|_| anyhow!("expected JSON verdict from Anthropic response"))?;
-
-        Ok(LlmVerdict {
-            label: verdict.label,
-            rationale: verdict.rationale,
-            mitigation: verdict.mitigation,
-        })
+        super::verdict::decode(&content)
     }
 }
 
@@ -95,7 +88,7 @@ struct AnthropicRequest {
     model: String,
     system: String,
     messages: Vec<AnthropicMessage>,
-    max_tokens: u32,
+    max_tokens: u64,
 }
 
 #[derive(Serialize)]
@@ -115,13 +108,6 @@ struct AnthropicContent {
     _type: String,
     #[serde(default)]
     text: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ModelVerdict {
-    label: String,
-    rationale: String,
-    mitigation: String,
 }
 
 #[cfg(test)]

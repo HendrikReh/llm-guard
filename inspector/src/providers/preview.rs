@@ -360,9 +360,9 @@ impl Inspector {
         let Some(profile) = self.providers.active() else {
             return;
         };
-        let prepared = profile
-            .settings()
-            .and_then(|settings| PreparedReview::prepare(&settings, &text, &revision.report));
+        let prepared = profile.settings().and_then(|settings| {
+            super::ReviewService::new(&settings)?.prepare(&text, &revision.report)
+        });
         let request = match prepared {
             Ok(request) => request,
             Err(error) => {

@@ -16,47 +16,45 @@ use gpui_kit::{
 };
 use llm_guard_core::LlmVerdict;
 use llm_guard_providers::{
-    build_client,
     llm::{
         LlmSettings, PreparedReview, ProviderKind, ProviderProfile, ProviderProfiles,
         MAX_PROVIDER_EXCERPT_CHARS, MAX_PROVIDER_FINDINGS,
     },
+    ReviewService,
 };
 use std::path::PathBuf;
 
 const PRESETS: &[(&str, &str, &str, &str)] = &[
     ("Ollama", "ollama", "llama3.2", ""),
     ("oMLX", "omlx", "", ""),
-    ("Hermes", "hermes", "hermes-agent", ""),
+    ("Hermes", "hermes", "", ""),
     (
         "OpenRouter",
         "openrouter",
         "openai/gpt-4o-mini",
         "OPENROUTER_API_KEY",
     ),
-    ("OpenAI", "openai", "gpt-4o-mini", "OPENAI_API_KEY"),
-    (
-        "Anthropic",
-        "anthropic",
-        "claude-haiku-4-5",
-        "ANTHROPIC_API_KEY",
-    ),
-    ("Gemini", "gemini", "gemini-2.5-flash", "GEMINI_API_KEY"),
+    ("OpenAI", "openai", "", "OPENAI_API_KEY"),
+    ("Anthropic", "anthropic", "", "ANTHROPIC_API_KEY"),
+    ("Gemini", "gemini", "", "GEMINI_API_KEY"),
     ("Azure", "azure", "", "AZURE_OPENAI_API_KEY"),
     ("Noop", "noop", "", ""),
 ];
 
 fn preset(index: usize) -> ProviderProfile {
     let (_, name, model, key) = PRESETS[index];
+    let caps = ProviderKind::from_provider(name)
+        .expect("known built-in preset")
+        .capabilities();
     ProviderProfile {
         name: name.into(),
         provider: Some(name.into()),
-        model: (!model.is_empty()).then(|| model.into()),
-        api_key_env: (!key.is_empty()).then(|| key.into()),
-        endpoint: ProviderKind::from_provider(name)
-            .unwrap()
-            .default_endpoint()
+        model: (!model.is_empty())
+            .then_some(model)
+            .or(caps.model)
             .map(String::from),
+        api_key_env: (!key.is_empty()).then(|| key.into()),
+        endpoint: caps.endpoint.map(String::from),
         ..Default::default()
     }
 }
@@ -574,7 +572,7 @@ impl Inspector {
                                     .form
                                     .read(cx)
                                     .and_then(|profile| profile.settings())
-                                    .and_then(|s| build_client(&s))
+                                    .and_then(|s| ReviewService::new(&s))
                                 {
                                     Ok(_) => "Valid configuration. No request sent.".into(),
                                     Err(e) => e.to_string(),

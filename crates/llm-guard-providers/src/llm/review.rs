@@ -1,8 +1,6 @@
 //! A provider request can be inspected without sending it. The only user text it
 //! retains is the masked excerpt. A short prompt can fit in full.
-use super::{
-    gemini, openai, rig_adapter, transport, GeminiClient, LlmSettings, OpenAiClient, ProviderKind,
-};
+use super::{gemini, openai, rig_adapter, transport, LlmSettings, ProviderKind};
 use crate::scanner::{LlmVerdict, RiskBand, ScanReport, Span};
 use anyhow::{ensure, Result};
 use reqwest::{header::CONTENT_TYPE, Client, Request, RequestBuilder};
@@ -120,21 +118,7 @@ impl PreparedReview {
         input: &str,
         report: &ScanReport,
     ) -> Result<Option<Self>> {
-        let kind = settings.provider_kind()?;
-        transport::validate(settings)?;
-        if kind == ProviderKind::Noop {
-            return Ok(None);
-        }
-        let data = settings.review_options().data(input, report);
-        let request = match kind {
-            ProviderKind::OpenRouter
-            | ProviderKind::Ollama
-            | ProviderKind::Omlx
-            | ProviderKind::Hermes => OpenAiClient::new(settings)?.prepare(data)?,
-            ProviderKind::Gemini => GeminiClient::new(settings)?.prepare(data)?,
-            _ => rig_adapter::prepare(kind, settings, data)?,
-        };
-        Ok(Some(request))
+        super::ReviewService::new(settings)?.prepare(input, report)
     }
 
     pub(super) fn new(
@@ -519,6 +503,12 @@ mod tests {
             }
             assert!(review.header_summary().contains("[hidden]"));
             let body: serde_json::Value = serde_json::from_str(review.body()).unwrap();
+            let tokens = match provider {
+                "openai" => &body["max_output_tokens"],
+                "gemini" => &body["generationConfig"]["maxOutputTokens"],
+                _ => &body["max_tokens"],
+            };
+            assert_eq!(tokens, 200, "{provider}");
             assert!(review.body().contains("application security assistant"));
             let scan = data.json(true);
             assert!(body
@@ -559,6 +549,12 @@ mod tests {
             assert_eq!(review.header_summary(), expected.header_summary());
             assert_eq!(review.data().input_excerpt, expected.data().input_excerpt);
             assert!(review.body().contains("Revised"));
+            let tokens = match provider {
+                "openai" => &body["max_output_tokens"],
+                "gemini" => &body["generationConfig"]["maxOutputTokens"],
+                _ => &body["max_tokens"],
+            };
+            assert_eq!(tokens, 200, "{provider}");
             assert!(review.body().contains("application security assistant"));
             for field in [
                 "score",

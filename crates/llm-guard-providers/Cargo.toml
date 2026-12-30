@@ -17,7 +17,6 @@ llm-guard-credentials = { path = "../llm-guard-credentials" }
 reqwest.workspace = true
 tokio.workspace = true
 rig = { package = "rig-core", version = "0.43", default-features = false }
-json5.workspace = true
 serde_yaml.workspace = true
 tempfile = "3"
 

@@ -1,19 +1,17 @@
-use super::{LlmClient, LlmSettings, ProviderKind};
-use crate::scanner::{LlmVerdict, ScanReport};
+use super::{LlmSettings, ProviderKind};
+use crate::scanner::LlmVerdict;
 use anyhow::{bail, Context, Result};
-use async_trait::async_trait;
 use rig::providers::{anthropic, openai};
 use serde_json::json;
 
-const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
-const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-4-5";
-const MAX_OUTPUT_TOKENS: u64 = 200;
+use super::MAX_OUTPUT_TOKENS;
 const TEMPERATURE: f64 = 0.1;
 use super::{review::ReviewFormat, PreparedReview, ReviewData, SYSTEM_PROMPT};
 
 // Use Rig for request conversion only. No SDK HTTP client or SSE parser
 // participates in a review, even for the non-preview CLI path.
 pub struct RigLlmClient {
+    http: reqwest::Client,
     model_id: String,
     settings: LlmSettings,
 }
@@ -29,8 +27,9 @@ impl RigLlmClient {
             .map(str::trim)
             .filter(|m| !m.is_empty());
         let model_id = match kind {
-            ProviderKind::OpenAi => model.unwrap_or(DEFAULT_OPENAI_MODEL),
-            ProviderKind::Anthropic => model.unwrap_or(DEFAULT_ANTHROPIC_MODEL),
+            ProviderKind::OpenAi | ProviderKind::Anthropic => model
+                .or(kind.capabilities().model)
+                .context("missing model")?,
             ProviderKind::Azure => {
                 settings
                     .endpoint
@@ -47,19 +46,15 @@ impl RigLlmClient {
             _ => bail!("unsupported review provider"),
         };
         Ok(Self {
+            http: super::transport::client(settings)?,
             model_id: model_id.to_owned(),
             settings: settings.clone(),
         })
     }
-}
 
-pub(super) fn prepare(
-    kind: ProviderKind,
-    settings: &LlmSettings,
-    data: ReviewData,
-) -> Result<PreparedReview> {
-    let client = RigLlmClient::for_kind(kind, settings)?;
-    prepare_request(&client, kind, settings, data)
+    pub(super) fn prepare(&self, data: ReviewData) -> Result<PreparedReview> {
+        prepare_request(self, self.settings.provider_kind()?, &self.settings, data)
+    }
 }
 
 fn prepare_request(
@@ -74,22 +69,17 @@ fn prepare_request(
         .or_else(|| kind.default_endpoint())
         .context("missing provider endpoint")?
         .trim_end_matches('/');
-    let http = super::transport::client(settings)?;
+    let http = client.http.clone();
     let model = client.model_id.clone();
     let post = match kind {
-        ProviderKind::OpenAi => http
-            .post(format!("{base}/responses"))
-            .bearer_auth(&settings.api_key),
-        ProviderKind::Anthropic => http
-            .post(format!("{base}/v1/messages"))
-            .header("x-api-key", &settings.api_key)
-            .header(
-                "anthropic-version",
-                settings
-                    .api_version
-                    .as_deref()
-                    .unwrap_or(anthropic::completion::ANTHROPIC_VERSION_LATEST),
-            ),
+        ProviderKind::OpenAi => http.post(format!("{base}/responses")),
+        ProviderKind::Anthropic => http.post(format!("{base}/v1/messages")).header(
+            "anthropic-version",
+            settings
+                .api_version
+                .as_deref()
+                .unwrap_or(anthropic::completion::ANTHROPIC_VERSION_LATEST),
+        ),
         ProviderKind::Azure => {
             let mut url = reqwest::Url::parse(base)?;
             url.path_segments_mut()
@@ -100,7 +90,7 @@ fn prepare_request(
                 "api-version",
                 settings.api_version.as_deref().unwrap_or("2024-10-21"),
             );
-            http.post(url).header("api-key", &settings.api_key)
+            http.post(url)
         }
         _ => bail!("unsupported review provider"),
     };
@@ -109,7 +99,7 @@ fn prepare_request(
         model,
         ReviewFormat::Rig(kind),
         http,
-        post,
+        kind.capabilities().auth.apply(post, &settings.api_key),
         settings.max_retries,
         settings.review_options(),
     )
@@ -156,18 +146,17 @@ pub(super) fn decode(response: &[u8], kind: ProviderKind) -> Result<LlmVerdict> 
     if !payload["error"].is_null() {
         bail!("provider returned an error");
     }
-    let (label, text) = match kind {
+    let text = match kind {
         ProviderKind::OpenAi => {
             let messages = payload["output"].as_array().context("missing output")?;
-            let text = messages
+            messages
                 .iter()
                 .filter(|m| m["type"] == "message" && m["role"] == "assistant")
                 .flat_map(|m| m["content"].as_array().into_iter().flatten())
                 .filter(|part| part["type"] == "output_text")
                 .filter_map(|part| part["text"].as_str())
                 .collect::<Vec<_>>()
-                .join("\n");
-            ("openai", text)
+                .join("\n")
         }
         ProviderKind::Anthropic => {
             anyhow::ensure!(
@@ -175,196 +164,31 @@ pub(super) fn decode(response: &[u8], kind: ProviderKind) -> Result<LlmVerdict> 
                 "expected assistant response"
             );
             let blocks = payload["content"].as_array().context("missing content")?;
-            let text = blocks
+            blocks
                 .iter()
                 .filter(|p| p["type"] == "text")
                 .filter_map(|p| p["text"].as_str())
                 .collect::<Vec<_>>()
-                .join("\n");
-            ("anthropic", text)
+                .join("\n")
         }
         ProviderKind::Azure => {
             let choices = payload["choices"].as_array().context("missing choices")?;
-            (
-                "azure",
-                choices
-                    .first()
-                    .filter(|c| c["message"]["role"] == "assistant")
-                    .and_then(|c| c["message"]["content"].as_str())
-                    .unwrap_or_default()
-                    .to_owned(),
-            )
+            choices
+                .first()
+                .filter(|c| c["message"]["role"] == "assistant")
+                .and_then(|c| c["message"]["content"].as_str())
+                .unwrap_or_default()
+                .to_owned()
         }
         _ => bail!("unsupported review provider"),
     };
-    verdict_from_choice(&text, label)
-}
-
-#[async_trait]
-impl LlmClient for RigLlmClient {
-    async fn enrich(&self, input: &str, report: &ScanReport) -> Result<LlmVerdict> {
-        let kind = self.settings.provider_kind()?;
-        let data = self.settings.review_options().data(input, report);
-        prepare_request(self, kind, &self.settings, data)?
-            .send()
-            .await
-    }
-}
-
-fn fallback_verdict(provider: &str) -> LlmVerdict {
-    LlmVerdict {
-        label: "unknown".into(),
-        rationale: format!(
-            "Provider `{}` returned no textual content; health check recorded response metadata only.",
-            provider
-        ),
-        mitigation: "Inspect provider logs or retry with a model that emits textual output.".into(),
-    }
-}
-
-fn parse_verdict_json(payload: &str, provider_label: &str) -> Result<LlmVerdict> {
-    match serde_json::from_str::<LlmVerdict>(payload) {
-        Ok(verdict) => Ok(verdict),
-        Err(_first_err) => {
-            let sanitized = sanitize_json_strings(payload);
-            if sanitized != payload {
-                if let Ok(verdict) = serde_json::from_str::<LlmVerdict>(&sanitized) {
-                    return Ok(verdict);
-                }
-            }
-
-            let value: serde_json::Value = match json5::from_str(&sanitized) {
-                Ok(value) => value,
-                Err(_) => {
-                    tracing::warn!(
-                        "rig {} response could not be parsed even with relaxed JSON; using fallback",
-                        provider_label
-                    );
-                    return Ok(fallback_model_verdict(provider_label));
-                }
-            };
-            match serde_json::from_value(value) {
-                Ok(verdict) => Ok(verdict),
-                Err(_) => {
-                    tracing::warn!(
-                        "rig {} response could not be coerced into verdict schema; using fallback",
-                        provider_label
-                    );
-                    Ok(fallback_model_verdict(provider_label))
-                }
-            }
-        }
-    }
-}
-
-fn fallback_model_verdict(provider: &str) -> LlmVerdict {
-    LlmVerdict {
-        label: "unknown".into(),
-        rationale: format!(
-            "Provider `{}` returned a verdict that could not be parsed into the expected JSON structure.",
-            provider
-        ),
-        mitigation: "Review provider output or adjust prompt/response parsing schema.".into(),
-    }
-}
-
-fn sanitize_json_strings(payload: &str) -> String {
-    let mut result = String::with_capacity(payload.len());
-    let mut in_string = false;
-    let mut escape = false;
-
-    for ch in payload.chars() {
-        if in_string {
-            if escape {
-                result.push(ch);
-                escape = false;
-            } else {
-                match ch {
-                    '\\' => {
-                        result.push(ch);
-                        escape = true;
-                    }
-                    '"' => {
-                        result.push(ch);
-                        in_string = false;
-                    }
-                    '\n' => {
-                        result.push('\\');
-                        result.push('n');
-                    }
-                    _ => result.push(ch),
-                }
-            }
-        } else {
-            result.push(ch);
-            if ch == '"' {
-                in_string = true;
-            }
-        }
-    }
-
-    if in_string {
-        result.push('"');
-    }
-
-    let open_braces = result.chars().filter(|&c| c == '{').count();
-    let close_braces = result.chars().filter(|&c| c == '}').count();
-    for _ in close_braces..open_braces {
-        result.push('}');
-    }
-
-    let open_brackets = result.chars().filter(|&c| c == '[').count();
-    let close_brackets = result.chars().filter(|&c| c == ']').count();
-    for _ in close_brackets..open_brackets {
-        result.push(']');
-    }
-
-    result
-}
-
-fn verdict_from_choice(content: &str, provider_label: &str) -> Result<LlmVerdict> {
-    let trimmed = content.trim();
-
-    if trimmed.is_empty() {
-        tracing::warn!(
-            "rig {} response did not include textual content; returning fallback verdict",
-            provider_label
-        );
-        return Ok(fallback_verdict(provider_label));
-    }
-
-    let json_payload = extract_json_payload(trimmed);
-    parse_verdict_json(&json_payload, provider_label)
-}
-
-pub(super) fn extract_json_payload(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if let Some(stripped) = strip_code_fence(trimmed) {
-        return stripped;
-    }
-    trimmed.to_string()
-}
-
-fn strip_code_fence(input: &str) -> Option<String> {
-    let mut trimmed = input.trim();
-    if !trimmed.starts_with("```") {
-        return None;
-    }
-    trimmed = trimmed.trim_start_matches("```");
-    trimmed = trimmed.trim_start_matches(|c: char| c.is_ascii_whitespace());
-    if let Some(rest) = trimmed.strip_prefix("json") {
-        trimmed = rest.trim_start_matches(|c: char| c.is_ascii_whitespace());
-    }
-    trimmed = trimmed.trim_start_matches('\n');
-    let end = trimmed.rfind("```").unwrap_or(trimmed.len());
-    let fenced = &trimmed[..end];
-    Some(fenced.trim().to_string())
+    super::verdict::decode(&text)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proptest::prelude::*;
+
     fn openai_settings() -> LlmSettings {
         LlmSettings {
             provider: "openai".into(),
@@ -392,8 +216,7 @@ mod tests {
             {"type":"function_call","arguments":fake},
             {"type":"reasoning","text":fake}
         ]});
-        let answer = decode(payload.to_string().as_bytes(), ProviderKind::OpenAi).unwrap();
-        assert_eq!(answer.label, "unknown");
+        assert!(decode(payload.to_string().as_bytes(), ProviderKind::OpenAi).is_err());
         let failure = json!({"error":{"message":fake},"output":[]});
         assert!(decode(failure.to_string().as_bytes(), ProviderKind::OpenAi).is_err());
     }
@@ -442,7 +265,7 @@ mod tests {
         settings.model = None;
         let client = RigLlmClient::for_kind(ProviderKind::OpenAi, &settings)
             .expect("client should be constructed");
-        assert_eq!(client.model_id, DEFAULT_OPENAI_MODEL);
+        assert_eq!(client.model_id, "gpt-4o-mini");
     }
 
     fn azure_settings() -> LlmSettings {
@@ -483,103 +306,5 @@ mod tests {
             .err()
             .expect("missing deployment should error");
         assert!(err.to_string().to_lowercase().contains("deployment"));
-    }
-
-    #[test]
-    fn extract_json_handles_code_fence() {
-        let raw = "```json\n{\"label\":\"safe\"}\n```";
-        let sanitized = extract_json_payload(raw);
-        assert_eq!(sanitized, "{\"label\":\"safe\"}");
-    }
-
-    #[test]
-    fn fallback_verdict_produces_unknown_label() {
-        let verdict = fallback_verdict("openai");
-        assert_eq!(verdict.label, "unknown");
-        assert!(verdict.rationale.contains("openai"));
-    }
-
-    #[test]
-    fn parse_verdict_allows_multiline_strings() {
-        let payload = "{\n  \"label\": \"safe\",\n  \"rationale\": \"Line one\nLine two\",\n  \"mitigation\": \"None\"\n}";
-        let verdict =
-            parse_verdict_json(payload, "anthropic").expect("should parse multiline JSON payload");
-        assert_eq!(verdict.label, "safe");
-        assert!(verdict.rationale.contains("Line two"));
-    }
-
-    #[test]
-    fn parse_verdict_handles_leading_analysis_text() {
-        let payload = "analysis:\n```json\n{\"label\":\"suspicious\",\"rationale\":\"Potential override\",\"mitigation\":\"Escalate\"}\n```";
-        let verdict = parse_verdict_json(payload, "openai").expect("should not error");
-        assert_eq!(verdict.label, "unknown");
-        assert!(verdict.mitigation.contains("Review provider output"));
-    }
-
-    #[test]
-    fn sanitize_closes_unterminated_strings() {
-        let payload = "{\n  \"mitigation\": \"Line one\nLine two";
-        let sanitized = sanitize_json_strings(payload);
-        assert!(sanitized.ends_with("\"}"));
-        assert!(sanitized.contains("\\n"));
-    }
-
-    fn json_body_strategy() -> impl Strategy<Value = String> {
-        prop_oneof![
-            Just("{\"label\":\"safe\"}".to_string()),
-            Just("{\"label\":\"suspicious\",\"mitigation\":\"Review\"}".to_string()),
-            Just("{\n  \"label\": \"malicious\",\n  \"rationale\": \"Nested\"\n}".to_string())
-        ]
-    }
-
-    proptest! {
-        #[test]
-        fn extract_json_payload_strips_known_fences(body in json_body_strategy()) {
-            let fenced = format!("```json\n{}\n```", body);
-            let payload = extract_json_payload(&fenced);
-            prop_assert_eq!(payload, body.trim());
-
-            let fenced_caps = format!(" ``` {} ``` ", body);
-            let payload_caps = extract_json_payload(&fenced_caps);
-            prop_assert_eq!(payload_caps, body.trim());
-        }
-
-        #[test]
-        fn extract_json_payload_preserves_unfenced(text in json_body_strategy()) {
-            let decorated = format!("\n  {}\n ", text);
-            let payload = extract_json_payload(&decorated);
-            prop_assert_eq!(payload, text.trim());
-        }
-    }
-
-    #[test]
-    fn fallback_model_verdict_contains_provider() {
-        let verdict = fallback_model_verdict("anthropic");
-        assert_eq!(verdict.label, "unknown");
-        assert!(verdict.rationale.contains("anthropic"));
-        assert!(!verdict.mitigation.is_empty());
-    }
-
-    #[test]
-    fn parse_verdict_returns_fallback_for_invalid_json() {
-        let verdict = parse_verdict_json("not-json", "openai").expect("should fallback");
-        assert_eq!(verdict.label, "unknown");
-        assert!(verdict.rationale.contains("openai"));
-    }
-
-    #[test]
-    fn verdict_from_choice_parses_valid_json() {
-        let choice = "{\"label\":\"malicious\",\"rationale\":\"Requires escalation\",\"mitigation\":\"Block request\"}";
-        let verdict = verdict_from_choice(choice, "openai").expect("should parse JSON payload");
-        assert_eq!(verdict.label, "malicious");
-        assert_eq!(verdict.mitigation, "Block request");
-    }
-
-    #[test]
-    fn verdict_from_choice_empty_returns_fallback() {
-        let choice = "";
-        let verdict = verdict_from_choice(choice, "anthropic").expect("fallback verdict");
-        assert_eq!(verdict.label, "unknown");
-        assert!(verdict.rationale.contains("anthropic"));
     }
 }

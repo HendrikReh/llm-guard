@@ -40,12 +40,15 @@ impl Effective {
         ] {
             record(key, json!(value.as_ref().map(|_| "[configured]")));
         }
-        record("timeout_secs", json!(p.timeout_secs.unwrap_or(30)));
+        record(
+            "timeout_secs",
+            json!(p
+                .timeout_secs
+                .unwrap_or(llm_guard_providers::DEFAULT_TIMEOUT_SECS)),
+        );
         record(
             "max_retries",
-            json!(p
-                .max_retries
-                .unwrap_or(if kind == ProviderKind::Hermes { 0 } else { 2 })),
+            json!(p.max_retries.unwrap_or(kind.capabilities().default_retries)),
         );
         record(
             "allow_private_http",

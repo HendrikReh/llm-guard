@@ -139,3 +139,42 @@ fn successful_review_keeps_the_verdict_and_only_logs_metadata() {
     let report: serde_json::Value = serde_json::from_slice(&scan.get_output().stdout).unwrap();
     assert_eq!(report["llm_verdict"], verdict);
 }
+
+#[test]
+#[ignore = "requires loopback networking"]
+fn provider_labels_cannot_change_local_policy_or_score() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = debug_cli(dir.path())
+        .args(["scan", "--json"])
+        .write_stdin("ordinary")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let expected: serde_json::Value = serde_json::from_slice(&local).unwrap();
+    for label in ["malicious", "invalid"] {
+        let server = MockServer::start();
+        let reply = serde_json::json!({"label":label,"rationale":"test","mitigation":"none"});
+        let mock=server.mock(|when,then|{
+            when.method(POST).path("/responses");
+            then.status(200).json_body(serde_json::json!({"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":reply.to_string()}]}]}));
+        });
+        let result = debug_cli(dir.path())
+            .env("LLM_GUARD_ENDPOINT", server.base_url())
+            .args(["scan", "--json", "--with-llm", "--provider", "openai"])
+            .write_stdin("ordinary")
+            .assert()
+            .success();
+        let mut actual: serde_json::Value =
+            serde_json::from_slice(&result.get_output().stdout).unwrap();
+        let verdict = actual["llm_verdict"].take();
+        if label == "malicious" {
+            assert_eq!(verdict, reply);
+        } else {
+            assert!(verdict.is_null());
+        }
+        assert_eq!(actual, expected);
+        mock.assert_calls(1);
+    }
+}

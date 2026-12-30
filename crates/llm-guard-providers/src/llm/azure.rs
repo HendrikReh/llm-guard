@@ -72,7 +72,7 @@ impl LlmClient for AzureOpenAiClient {
                 },
             ],
             temperature: 0.1,
-            max_tokens: 200,
+            max_tokens: super::MAX_OUTPUT_TOKENS,
         };
 
         let request = self
@@ -93,14 +93,7 @@ impl LlmClient for AzureOpenAiClient {
             .find_map(|choice| choice.message.content)
             .ok_or_else(|| anyhow!("Azure OpenAI response missing message content"))?;
 
-        let verdict: ModelVerdict = serde_json::from_str(&content)
-            .map_err(|_| anyhow!("expected JSON verdict from Azure OpenAI response"))?;
-
-        Ok(LlmVerdict {
-            label: verdict.label,
-            rationale: verdict.rationale,
-            mitigation: verdict.mitigation,
-        })
+        super::verdict::decode(&content)
     }
 }
 
@@ -108,7 +101,7 @@ impl LlmClient for AzureOpenAiClient {
 struct ChatCompletionRequest {
     messages: Vec<ChatMessage>,
     temperature: f32,
-    max_tokens: u32,
+    max_tokens: u64,
 }
 
 #[derive(Serialize)]
@@ -130,13 +123,6 @@ struct ChatChoice {
 #[derive(Deserialize)]
 struct ChatResponseMessage {
     content: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ModelVerdict {
-    label: String,
-    rationale: String,
-    mitigation: String,
 }
 
 #[cfg(test)]

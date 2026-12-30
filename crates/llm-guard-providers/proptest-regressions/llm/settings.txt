@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7b0c6957cfab2e616b525325050792ab0bf8692a9d3d1e432c614fd3e98b5897 # shrinks to provider = "noop", api_key = None, endpoint = None, model = None, timeout = None, retries = None

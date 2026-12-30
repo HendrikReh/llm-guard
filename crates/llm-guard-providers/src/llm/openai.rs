@@ -1,5 +1,5 @@
 use super::{review::ReviewFormat, PreparedReview, ReviewData, SYSTEM_PROMPT};
-use super::{LlmClient, LlmSettings, ProviderKind};
+use super::{LlmClient, LlmSettings};
 use crate::scanner::{LlmVerdict, ScanReport};
 use anyhow::{anyhow, bail, Context, Result};
 use async_trait::async_trait;
@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone)]
 pub struct OpenAiClient {
+    auth: super::Authentication,
     http: Client,
     url: String,
     api_key: String,
@@ -35,22 +36,16 @@ impl OpenAiClient {
         } else {
             format!("{base}/v1/chat/completions")
         };
-        let model = match settings
+        let model = settings
             .model
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-        {
-            Some(name) => name,
-            None if kind == ProviderKind::OpenAi => "gpt-4o-mini",
-            None if kind == ProviderKind::Hermes => "hermes-agent",
-            None => bail!(
-                "set a model for {} with --model or a provider profile",
-                settings.provider
-            ),
-        };
+            .or(kind.capabilities().model)
+            .context("set a model with --model or a provider profile")?;
         let http = super::transport::client(settings)?;
         Ok(Self {
+            auth: kind.capabilities().auth,
             http,
             url,
             api_key: settings.api_key.clone(),
@@ -61,10 +56,7 @@ impl OpenAiClient {
     }
 
     pub(super) fn prepare(&self, data: ReviewData) -> Result<PreparedReview> {
-        let mut request = self.http.post(&self.url);
-        if !self.api_key.is_empty() {
-            request = request.bearer_auth(&self.api_key);
-        }
+        let request = self.auth.apply(self.http.post(&self.url), &self.api_key);
         PreparedReview::new(
             data,
             self.model.clone(),
@@ -91,7 +83,7 @@ pub(super) fn encode(model: &str, context: String) -> Result<String> {
             },
         ],
         temperature: 0.1,
-        max_tokens: 200,
+        max_tokens: super::MAX_OUTPUT_TOKENS,
     };
     Ok(serde_json::to_string_pretty(&payload)?)
 }
@@ -106,21 +98,21 @@ impl LlmClient for OpenAiClient {
 pub(super) fn decode(response: &[u8]) -> Result<LlmVerdict> {
     let chat: ChatCompletionResponse =
         serde_json::from_slice(response).context("failed to parse OpenAI response")?;
+    anyhow::ensure!(chat.error.is_none(), "provider returned an error");
     let content = chat
         .choices
         .into_iter()
+        .filter(|choice| {
+            choice
+                .message
+                .role
+                .as_deref()
+                .is_none_or(|role| role == "assistant")
+        })
         .find_map(|choice| choice.message.content)
         .ok_or_else(|| anyhow!("OpenAI response missing message content"))?;
 
-    let verdict: ModelVerdict =
-        serde_json::from_str(&super::rig_adapter::extract_json_payload(&content))
-            .context("expected JSON verdict from OpenAI response")?;
-
-    Ok(LlmVerdict {
-        label: verdict.label,
-        rationale: verdict.rationale,
-        mitigation: verdict.mitigation,
-    })
+    super::verdict::decode(&content)
 }
 
 #[derive(Serialize)]
@@ -128,7 +120,7 @@ struct ChatCompletionRequest {
     model: String,
     messages: Vec<ChatMessage>,
     temperature: f32,
-    max_tokens: u32,
+    max_tokens: u64,
 }
 
 #[derive(Serialize)]
@@ -139,6 +131,7 @@ struct ChatMessage {
 
 #[derive(Deserialize)]
 struct ChatCompletionResponse {
+    error: Option<serde::de::IgnoredAny>,
     choices: Vec<ChatChoice>,
 }
 
@@ -149,14 +142,8 @@ struct ChatChoice {
 
 #[derive(Deserialize)]
 struct ChatResponseMessage {
+    role: Option<String>,
     content: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ModelVerdict {
-    label: String,
-    rationale: String,
-    mitigation: String,
 }
 
 #[cfg(test)]
