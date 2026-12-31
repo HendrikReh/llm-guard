@@ -2,6 +2,53 @@
 
 Use the local Apple Silicon machine for release comparisons. Hosted CI can check functionality. Results from other machines are informational.
 
+## First production release baseline
+
+Use the two idle runs of `7288d48` on the local M4 Pro as the v1.0 reference for CLI performance and warm candidate v2 scoring. Both runs met the three numerical release gates on 2026-12-30 UTC. Keep both runs for comparison. The [release criteria](../PRD.md#release-criteria) still apply to the actual candidate, including separate checks for Inspector and the browser.
+
+| CLI measure | [Pass 02](performance/cli-7288d48-pass-02.json) | [Pass 03](performance/cli-7288d48-pass-03.json) | Release criterion |
+| --- | ---: | ---: | --- |
+| Startup p95 | 6.51 ms | 6.59 ms | Below 50 ms |
+| 10,000 scalars p95 | 10.80 ms | 8.57 ms | Below 100 ms |
+| 1 MB p95 | 13.64 ms | 14.39 ms | Below 100 ms is an investigation target |
+| Peak RSS | 11.04 MB | 10.98 MB | Below 50 MB for 1 MB inputs |
+
+Each pass used the default bundled rules, legacy scoring and no provider. The [CLI harness](../scripts/bench_cli.py) measured 12 inputs across stdin and file reads with JSON and human output, giving 48 cases. After a cold launch and one warm-up, each case used 30 fresh processes. Each timing row reports the highest case p95 in its category, using the 29th sorted observation per case. Peak RSS is the largest timed child across all cases in decimal MB. Both peaks occurred on dense 1 MB file input with human output.
+
+| Warm candidate v2 scan | Pass 02 | Pass 03 |
+| --- | ---: | ---: |
+| 10 rules | 10.13 µs | 9.90 µs |
+| 100 rules | 12.54 µs | 12.78 µs |
+| 1,000 rules | 37.20 µs | 36.33 µs |
+
+The [warm scanner benchmark](#candidate-v2-scoring) uses 10,000 ASCII characters and 100 matches. The table shows Criterion slope estimates per scan from 30 samples. See the [CPU readings, CLI checksums and Criterion samples](performance/m4-pro-7288d48.json) for both passes. Criterion times and slopes in that file use nanoseconds.
+
+### Comparing a release candidate
+
+Build both binaries on the [reference Mac](#reference-environment) with AC power before checking idle time. Record environment changes. Die temperature and drive link speed were unavailable for the baseline.
+
+```sh
+export CARGO_TARGET_DIR="$PWD/target"
+cargo build --locked --release -p llm-guard-cli
+cargo bench --locked -p llm-guard-core --features bench-internals --bench scanner --no-run
+```
+
+To match the baseline conditions, sample CPU idle time and competing builds about once per second throughout each pass. Apply the following criteria to each phase separately.
+
+| Phase | Minimum average idle | Minimum average over any five consecutive readings |
+| --- | ---: | ---: |
+| 30 readings immediately before the pass | 80% | 70% |
+| CLI measurements | 70% | 55% |
+| Warm scanner measurements | 70% | 55% |
+
+Exclude a pass if a competing build appears or a condition fails. Pass 01 was excluded because warm scoring averaged 67.4% idle. Passes 02 and 03 started at 80.03% and 87.77% average idle with no competing builds detected.
+
+1. Run `python3 -B scripts/bench_cli.py --runs 30` followed by the [candidate benchmark](#candidate-v2-scoring). Save `target/cli-baseline.json`, the three `target/criterion/candidate_v2_*/new/` directories and the CPU readings before starting another pass.
+2. Collect two accepted passes. Match CLI cases by input, source and output mode. Check exit codes, findings, retention and output size before interpreting latency. Match warm scans by rule count.
+3. Report changes against each baseline pass and apply the [release gates](#gates-and-investigation-targets) independently. Keep the two reference runs fixed until the team explicitly adopts a new baseline.
+
+The two earlier busy runs of the identical CLI binary had worst startup p95 values of 10.39 and 19.85 ms. Across the 48 matched cases, the median reduction in p95 was 67.0% when comparing the average of each pair of idle and busy measurements. This difference shows sensitivity to machine load. Earlier revisions below provide historical context.
+
 ## Scheduled checks
 
 The [CI workflow](../.github/workflows/ci.yml) runs the CLI protocol and the candidate Criterion group in sequence on Monday at 06:17 UTC, on manual dispatch and on version tags. It uses a dedicated hosted arm64 job, default bundled rules for the CLI, synthetic inputs, no live review and 30 measured samples per case. The CLI checks report consistency, counts and limits. Inspect the 30-day performance artifact for raw CLI measurements, host metadata and Criterion results. Compare like workloads and environments. A change of hosted hardware requires fresh context.
@@ -105,7 +152,7 @@ The regex fixture uses 21,484 bytes per rule. The 1 MiB single-regex allowance p
 
 ## Candidate v2 scoring
 
-On the reference M4 Pro, the warm [candidate benchmark](../crates/llm-guard-core/benches/scanner.rs) measured 11.88 µs with 10 rules, 16.32 µs with 100 and 80.92 µs with 1,000. These are exploratory Criterion point estimates from 30 samples per size. The 1,000-rule estimate had a wide interval of 67.60–97.65 µs. Use a quiet machine for comparisons.
+An earlier M4 Pro run of the [candidate benchmark](../crates/llm-guard-core/benches/scanner.rs) measured 11.88 µs with 10 rules, 16.32 µs with 100 and 80.92 µs with 1,000. These historical estimates used 30 samples per size. The 1,000-rule estimate had a wide interval of 67.60–97.65 µs. Use a quiet machine for comparisons.
 
 Every case scans the same 10,000 ASCII characters with 100 reconciled groups. One rule in ten uses a regex. Timings include matching, reconciliation, scoring and the retained explanations. They exclude pack compilation, the first conversion of weights, excerpt rendering and JSON. The legacy warm scan also builds masked excerpts, so the two workloads differ.
 
@@ -126,4 +173,4 @@ The [full run at 91422a7](performance/cli-91422a7.json) covered 48 CLI scenarios
 
 Maximum RSS was 11,419,648 bytes across the full run, below the 50,000,000-byte limit. The slowest 10,000-scalar p95 was 76.02 ms. File startup exceeded the 50 ms gate in both modes, reaching 58.60 ms. Ordinary 1 MB file JSON reached 143.89 ms p95.
 
-The [repeat](performance/cli-91422a7-repeat.json) used the same binary and harness for all four startup and eight 1 MB scenarios. Peak RSS was 11,354,112 bytes. The slowest startup p95 fell to 44.89 ms, while dense file JSON reached 156.19 ms p95. All output sizes, counts and exits matched the first run. Builds had finished but system load was high. The one-minute load average reached 95.42 during the first run and fell from 76.56 to 70.19 during the repeat. Temperature and drive link speed were unrecorded. Repeat on an idle Mac before qualifying latency.
+The [repeat](performance/cli-91422a7-repeat.json) used the same binary and harness for all four startup and eight 1 MB scenarios. Peak RSS was 11,354,112 bytes. The slowest startup p95 fell to 44.89 ms, while dense file JSON reached 156.19 ms p95. All output sizes, counts and exits matched the first run. Builds had finished but system load was high. The one-minute load average reached 95.42 during the first run and fell from 76.56 to 70.19 during the repeat. Temperature and drive link speed were unrecorded. The [first production release baseline](#first-production-release-baseline) supersedes these loaded runs for latency comparisons.

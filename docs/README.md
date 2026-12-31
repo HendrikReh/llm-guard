@@ -26,5 +26,5 @@ The guides cover macOS on Apple Silicon and the local browser demo. The download
 
 - [Requirements](../PRD.md), [roadmap and Beads epic IDs](../PLAN.md) and [all 68 decisions](DECISIONS.md)
 - [Target architecture](ARCHITECTURE.md#target-architecture-for-v1), [threat model](THREAT_MODEL.md) and [migration](MIGRATION.md)
-- [Reference performance](PERFORMANCE.md) and [detection evaluation](EVALUATION.md)
+- [M4 Pro release baseline](PERFORMANCE.md#first-production-release-baseline) and [detection evaluation](EVALUATION.md)
 - [Historical documents](archive/README.md) and [hackathon notes](HACKATHON.md)

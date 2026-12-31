@@ -26,7 +26,7 @@ LLM-Guard identifies evidence of prompt injection, instruction manipulation and 
 
 ## Release criteria
 
-1. Reproduce the [performance protocol](docs/PERFORMANCE.md) on the reference Mac. Require p95 below 100 ms for 10,000 characters, startup below 50 ms and peak CLI RSS below 50 MB for the specified 1 MB scenarios.
+1. Run the [performance protocol](docs/PERFORMANCE.md#repeatable-protocol) on the local M4 Pro and compare the candidate with [both idle baseline passes](docs/PERFORMANCE.md#first-production-release-baseline) at `7288d48`. Require p95 below 100 ms for 10,000 characters, startup below 50 ms and peak CLI RSS below 50 MB for the specified 1 MB scenarios.
 2. Publish the evaluation protocol, reviewed dataset version, thresholds, metrics, regressions and limitations. Require at least 1,000 permitted labeled examples. Record threshold decisions before the held-out comparison.
 3. Pass library, CLI, Inspector and browser parity tests, privacy regressions, locked dependency checks, compiler compatibility, documentation builds and downstream contract tests. Resolve critical and high release blockers. Record other exceptions with owners and review dates.
 4. Verify the migration and rollback rehearsal, arm64 packages, checksums, signatures, notarization, Homebrew, SBOM, available provenance and release notes. Prepare reusable crates for separate publication approval.

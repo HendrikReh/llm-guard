@@ -696,7 +696,7 @@ cargo insta reject
 
 ### Benchmarks
 
-Follow the [reference environment and benchmark protocol](PERFORMANCE.md) for the release CLI, Criterion and WebAssembly measurements.
+Use the [M4 Pro baseline](PERFORMANCE.md#first-production-release-baseline) for the release CLI and warm candidate scoring. Follow the [comparison steps](PERFORMANCE.md#comparing-a-release-candidate) and measure [WebAssembly separately](PERFORMANCE.md#scanner-and-wasm-measurements-on-the-m4-pro).
 
 ### Load Testing
 
